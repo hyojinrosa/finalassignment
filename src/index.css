@@ -100,6 +100,34 @@
   }
 }
 
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes excellent-pop {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  25% {
+    transform: scale(1.25) rotate(-8deg);
+  }
+  55% {
+    transform: scale(1.22) rotate(8deg);
+  }
+  80% {
+    transform: scale(1.12) rotate(-4deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
 .animate-breath-flow {
   animation: breath-flow 1.8s ease-in-out infinite;
 }
@@ -126,4 +154,12 @@
 
 .animate-float-heart {
   animation: float-heart 1.3s ease-out infinite;
+}
+
+.animate-float-slow {
+  animation: float-slow 2.6s ease-in-out infinite;
+}
+
+.animate-excellent-pop {
+  animation: excellent-pop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
 }

@@ -1,27 +1,120 @@
 import { Music } from 'lucide-react';
-import { DANSO_NOTES } from '../../constants/dansoNotes';
+import { DANSO_NOTE_MAP } from '../../constants/dansoNotes';
 import type { DansoScore } from '../../constants/dansoScores';
 import type { DansoYulmyeong } from '../../types/danso';
 
 interface JeongganboViewerProps {
   score: DansoScore;
   activeCellIndex?: number | null;
+  beatProgress?: number;
+  isBeatPlaying?: boolean;
+  isCompleted?: boolean;
+  /** true이면 ScoreViewer 내부 임베드용으로 외곽 카드/헤더를 생략하고 격자만 렌더링 */
+  embedded?: boolean;
   onSelectNote?: (yulmyeong: DansoYulmyeong, cellIndex: number) => void;
 }
 
-const NOTE_LOOKUP = Object.fromEntries(
-  DANSO_NOTES.map((note) => [note.id, note]),
-) as Record<DansoYulmyeong, (typeof DANSO_NOTES)[number]>;
-
 /**
- * 전통 정간보(井間譜) 악보 뷰어 컴포넌트.
- * 각 정간 칸의 박자(duration)에 맞춰 칸 너비와 박자 표기를 렌더링합니다.
+ * 전통 정간보(井間譜) 악보 격자 및 뷰어 컴포넌트.
+ * ScoreViewer와 RhythmGameTab에서 공통으로 사용합니다.
  */
 export function JeongganboViewer({
   score,
   activeCellIndex = null,
+  beatProgress = 1,
+  isBeatPlaying = false,
+  isCompleted = false,
+  embedded = false,
   onSelectNote,
 }: JeongganboViewerProps) {
+  const gridContent = (
+    <div
+      className={`grid grid-cols-4 gap-2 rounded-xl border-2 border-amber-800/30 bg-hanji p-3 ${
+        embedded ? 'sm:grid-cols-8' : 'mt-4 sm:grid-cols-6'
+      }`}
+    >
+      {score.cells.map((cell, idx) => {
+        const meta = cell.note ? DANSO_NOTE_MAP[cell.note] : null;
+        const isActive = !isCompleted && activeCellIndex === idx;
+        const isPast =
+          isCompleted ||
+          (activeCellIndex !== null &&
+            idx < activeCellIndex &&
+            cell.note !== null);
+        const spanClass = cell.duration >= 2 ? 'col-span-2' : 'col-span-1';
+
+        return (
+          <button
+            key={`${score.id}-${idx}`}
+            type="button"
+            disabled={!cell.note}
+            onClick={() => {
+              if (cell.note) {
+                onSelectNote?.(cell.note, idx);
+              }
+            }}
+            className={`relative flex min-h-[82px] flex-col items-center justify-center overflow-hidden rounded-lg border p-2 text-center transition-all duration-300 ease-out ${spanClass} ${
+              isActive
+                ? 'scale-[1.03] border-emerald-600 bg-emerald-50 shadow-sm ring-2 ring-emerald-500/40'
+                : isPast
+                  ? 'border-bamboo-500/30 bg-bamboo-50/60 text-bamboo-700'
+                  : cell.note
+                    ? 'border-amber-800/25 bg-white/95 hover:border-bamboo-500'
+                    : 'cursor-default border-dashed border-stone-300 bg-stone-100/60'
+            }`}
+          >
+            {isActive && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 bg-emerald-300/35 transition-[width] duration-75 ease-linear"
+                style={{
+                  width: `${isBeatPlaying ? beatProgress * 100 : 100}%`,
+                }}
+              />
+            )}
+
+            <span className="relative z-10 flex w-full items-center justify-between text-[9px] font-medium text-stone-400">
+              <span>{idx + 1}</span>
+              {cell.duration > 1 && (
+                <span className="rounded bg-amber-100 px-1 text-amber-800">
+                  {cell.duration}박
+                </span>
+              )}
+            </span>
+
+            {meta ? (
+              <div className="relative z-10 flex flex-col items-center">
+                <span
+                  className={`text-xl font-black ${
+                    isActive ? 'text-emerald-900' : 'text-stone-900'
+                  }`}
+                >
+                  {meta.id}
+                </span>
+                <span className="text-[10px] font-semibold text-bamboo-700">
+                  {meta.hanja} · {meta.westernNote}
+                </span>
+                {cell.label && (
+                  <span className="mt-0.5 rounded bg-amber-100 px-1.5 text-[10px] font-medium text-amber-900">
+                    {cell.label}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span className="relative z-10 text-xs font-semibold text-stone-400">
+                △ 쉼
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  if (embedded) {
+    return gridContent;
+  }
+
   return (
     <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
@@ -44,63 +137,7 @@ export function JeongganboViewer({
       </div>
 
       <p className="mt-3 text-xs text-stone-600">{score.description}</p>
-
-      <div className="mt-4 grid grid-cols-4 gap-2 rounded-xl border-2 border-amber-800/30 bg-hanji p-3 sm:grid-cols-6">
-        {score.cells.map((cell, idx) => {
-          const noteInfo = cell.note ? NOTE_LOOKUP[cell.note] : null;
-          const isActive = activeCellIndex === idx;
-          const spanClass = cell.duration >= 2 ? 'col-span-2' : 'col-span-1';
-
-          return (
-            <button
-              key={`${score.id}-${idx}`}
-              type="button"
-              disabled={!cell.note}
-              onClick={() => {
-                if (cell.note) {
-                  onSelectNote?.(cell.note, idx);
-                }
-              }}
-              className={`relative flex min-h-[78px] flex-col items-center justify-center rounded-lg border p-2 text-center transition-all duration-300 ${spanClass} ${
-                isActive
-                  ? 'scale-[1.03] border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500/30'
-                  : cell.note
-                    ? 'border-amber-800/25 bg-white/90 hover:border-bamboo-500 hover:bg-bamboo-50/70'
-                    : 'cursor-default border-dashed border-stone-300 bg-stone-100/60'
-              }`}
-            >
-              <span className="absolute top-1 left-1.5 text-[9px] font-medium text-stone-400">
-                {idx + 1}
-              </span>
-              {cell.duration > 1 && (
-                <span className="absolute top-1 right-1.5 rounded bg-amber-100 px-1 text-[9px] font-semibold text-amber-800">
-                  {cell.duration}박
-                </span>
-              )}
-
-              {noteInfo ? (
-                <>
-                  <span className="text-xl font-black text-stone-900">
-                    {noteInfo.id}
-                  </span>
-                  <span className="text-[10px] font-semibold text-bamboo-700">
-                    {noteInfo.hanja} · {noteInfo.westernNote}
-                  </span>
-                  {cell.label && (
-                    <span className="mt-0.5 rounded bg-amber-100 px-1.5 text-[10px] font-medium text-amber-900">
-                      {cell.label}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-xs font-semibold text-stone-400">
-                  △ 쉼
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
+      {gridContent}
     </div>
   );
 }

@@ -1,10 +1,7 @@
 import type { JangguStroke } from '../constants/jangdanPresets';
 
 /**
- * Web Audio API 기반 전통 장구 구음(덩, 쿵, 따) 타악기 합성 엔진.
- * - 덩(합장단): 궁편 저음 공명 + 채편 타격음 동시 재생
- * - 쿵(궁편): 깊고 따뜻한 북편 저음
- * - 따(채편): 맑고 경쾌한 열채 타격음
+ * Web Audio API 기반 전통 장구 구음(덩, 쿵, 따) 및 꽹과리 배경 비트 합성 엔진.
  */
 export class JangdanAudioEngine {
   private ctx: AudioContext | null = null;
@@ -51,7 +48,6 @@ export class JangdanAudioEngine {
   private playTta(ctx: AudioContext, volume = 0.36): void {
     const now = ctx.currentTime;
 
-    // 대나무 열채 타격 공명음
     const osc = ctx.createOscillator();
     const oscGain = ctx.createGain();
     osc.type = 'triangle';
@@ -67,7 +63,6 @@ export class JangdanAudioEngine {
     osc.start(now);
     osc.stop(now + 0.09);
 
-    // 채편 가죽 마찰 노이즈 스냅
     if (this.noiseBuffer) {
       const noise = ctx.createBufferSource();
       noise.buffer = this.noiseBuffer;
@@ -90,17 +85,39 @@ export class JangdanAudioEngine {
     }
   }
 
-  playStroke(stroke: JangguStroke): void {
+  /** 첫 박 강세용 은은한 꽹과리(금속 배음) 타격 */
+  playKkwaenggwariAccent(volume = 0.12): void {
+    const ctx = this.ensureContext();
+    const now = ctx.currentTime;
+
+    for (const freq of [980, 1470, 2190]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(volume / 3, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.18);
+    }
+  }
+
+  playStroke(stroke: JangguStroke, volumeScale = 1): void {
     if (!stroke) return;
     const ctx = this.ensureContext();
 
     if (stroke === '덩') {
-      this.playKung(ctx, 0.58);
-      this.playTta(ctx, 0.34);
+      this.playKung(ctx, 0.58 * volumeScale);
+      this.playTta(ctx, 0.34 * volumeScale);
     } else if (stroke === '쿵') {
-      this.playKung(ctx, 0.48);
+      this.playKung(ctx, 0.48 * volumeScale);
     } else if (stroke === '따') {
-      this.playTta(ctx, 0.36);
+      this.playTta(ctx, 0.36 * volumeScale);
     }
   }
 
@@ -111,4 +128,3 @@ export class JangdanAudioEngine {
     }
   }
 }
-

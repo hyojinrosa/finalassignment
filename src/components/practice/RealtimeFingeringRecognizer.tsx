@@ -7,11 +7,15 @@ import {
   drawLandmarks,
   type Results,
 } from '../../utils/mediapipe';
-import { Camera, CameraOff, CircleCheck, CircleDot } from 'lucide-react';
+import { Bug, Camera, CameraOff, CircleCheck, CircleDot } from 'lucide-react';
 import type { HoleStates } from '../../types/danso';
 import {
+  DEFAULT_THUMB_THRESHOLD,
   DEFAULT_VIRTUAL_HOLES,
-  detectCoveredHoles,
+  FingeringSmoother,
+  INDEX_FINGER_MCP_INDEX,
+  THUMB_TIP_INDEX,
+  detectCoveredHolesWithMetrics,
   matchNoteByHoles,
   mirrorLandmarks,
 } from '../../utils/fingeringDetection';
@@ -26,7 +30,8 @@ const VIDEO_HEIGHT = 480;
 
 /**
  * react-webcam + MediaPipe Hands 기반 실시간 단소 운지 인식 컴포넌트.
- * 5개의 가상 지공 위에 손가락 랜드마크가 놓이면 빨간색 -> 초록색으로 시각 피드백을 제공합니다.
+ * 제1공(뒷구멍·엄지)은 3D 랜드마크(4↔5) 거리 + EMA 스무딩으로 판정하고,
+ * 제2~5공은 가상 지공 터치로 판정해 실시간 시각 피드백과 디버그 정보를 제공합니다.
  */
 export function RealtimeFingeringRecognizer({
   onCameraActiveChange,
@@ -38,6 +43,10 @@ export function RealtimeFingeringRecognizer({
   const rafRef = useRef<number | null>(null);
   const isSendingRef = useRef(false);
   const radiusScaleRef = useRef(1);
+  const thumbThresholdRef = useRef(DEFAULT_THUMB_THRESHOLD);
+  const smootherRef = useRef(
+    new FingeringSmoother({ windowSize: 4, emaAlpha: 0.45 }),
+  );
 
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [isModelReady, setIsModelReady] = useState(false);
@@ -49,10 +58,14 @@ export function RealtimeFingeringRecognizer({
     false,
     false,
   ]);
+  const [thumbDistance3D, setThumbDistance3D] = useState<number | null>(null);
   const [radiusScale, setRadiusScale] = useState(1);
+  const [thumbThreshold, setThumbThreshold] = useState(DEFAULT_THUMB_THRESHOLD);
+  const [showDebugPanel, setShowDebugPanel] = useState(true);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
   radiusScaleRef.current = radiusScale;
+  thumbThresholdRef.current = thumbThreshold;
 
   const drawVirtualHolesOnCanvas = useCallback(
     (ctx: CanvasRenderingContext2D, holesState: HoleStates, scale: number) => {
@@ -122,18 +135,22 @@ export function RealtimeFingeringRecognizer({
         mirrorLandmarks,
       );
 
-      // 가상 5지공 충돌 판정
-      const nextCovered = detectCoveredHoles(
-        mirroredHands,
-        DEFAULT_VIRTUAL_HOLES,
-        canvas.width / canvas.height,
-        radiusScaleRef.current,
-      );
+      // 1공(3D 엄지 4↔5 거리) + 2~5공(2D 터치) 원시 판정
+      const metrics = detectCoveredHolesWithMetrics(mirroredHands, {
+        holes: DEFAULT_VIRTUAL_HOLES,
+        aspectRatio: canvas.width / canvas.height,
+        radiusScale: radiusScaleRef.current,
+        thumbThreshold: thumbThresholdRef.current,
+      });
+
+      // 최근 프레임 이동평균 + EMA + 디바운싱 스무딩 적용
+      const smoothed = smootherRef.current.update(metrics.holes);
+      const nextCovered = smoothed.holes;
 
       // 1) 가상 구멍 5개 오버레이 그리기 (빨강 <-> 초록)
       drawVirtualHolesOnCanvas(ctx, nextCovered, radiusScaleRef.current);
 
-      // 2) 손가락 뼈대 및 관절 랜드마크 그리기
+      // 2) 손가락 뼈대 및 관절 랜드마크 + 엄지(4)-검지밑마디(5) 거리선 그리기
       for (const landmarks of mirroredHands) {
         drawConnectors(ctx, landmarks, HAND_CONNECTIONS, {
           color: '#a3e635',
@@ -144,9 +161,24 @@ export function RealtimeFingeringRecognizer({
           lineWidth: 1,
           radius: 3.5,
         });
+
+        const thumbTip = landmarks[THUMB_TIP_INDEX];
+        const indexMcp = landmarks[INDEX_FINGER_MCP_INDEX];
+        if (thumbTip && indexMcp) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(thumbTip.x * canvas.width, thumbTip.y * canvas.height);
+          ctx.lineTo(indexMcp.x * canvas.width, indexMcp.y * canvas.height);
+          ctx.setLineDash([4, 3]);
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = nextCovered[0] ? '#22c55e' : '#f97316';
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       setDetectedHandsCount(mirroredHands.length);
+      setThumbDistance3D(metrics.thumbDistance3D);
       setCoveredHoles((prev) => {
         const changed = prev.some((val, idx) => val !== nextCovered[idx]);
         return changed ? nextCovered : prev;
@@ -186,7 +218,9 @@ export function RealtimeFingeringRecognizer({
       if (canvas && ctx) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       }
+      smootherRef.current.reset();
       setDetectedHandsCount(0);
+      setThumbDistance3D(null);
       setCoveredHoles([false, false, false, false, false]);
       return undefined;
     }
@@ -241,34 +275,49 @@ export function RealtimeFingeringRecognizer({
             실시간 운지 인식 (react-webcam + MediaPipe Hands)
           </h2>
           <p className="text-xs text-stone-500">
-            화면의 빨간색 가상 지공 위에 손가락을 올리면 초록색(막힘)으로 변합니다.
+            제1공(뒷구멍)은 3D 엄지·검지 거리로, 2~5공은 가상 지공 터치로 판정합니다.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setCameraError(null);
-            setIsCameraOn((prev) => !prev);
-          }}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors ${
-            isCameraOn
-              ? 'bg-rose-600 hover:bg-rose-700'
-              : 'bg-bamboo-600 hover:bg-bamboo-700'
-          }`}
-        >
-          {isCameraOn ? (
-            <>
-              <CameraOff className="h-4 w-4" />
-              웹캠 중지
-            </>
-          ) : (
-            <>
-              <Camera className="h-4 w-4" />
-              웹캠 시작
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowDebugPanel((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
+              showDebugPanel
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                : 'border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100'
+            }`}
+          >
+            <Bug className="h-3.5 w-3.5" />
+            디버그 {showDebugPanel ? 'ON' : 'OFF'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCameraError(null);
+              setIsCameraOn((prev) => !prev);
+            }}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors ${
+              isCameraOn
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : 'bg-bamboo-600 hover:bg-bamboo-700'
+            }`}
+          >
+            {isCameraOn ? (
+              <>
+                <CameraOff className="h-4 w-4" />
+                웹캠 중지
+              </>
+            ) : (
+              <>
+                <Camera className="h-4 w-4" />
+                웹캠 시작
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* 웹캠 + 가상 지공 & 랜드마크 캔버스 오버레이 */}
@@ -308,11 +357,126 @@ export function RealtimeFingeringRecognizer({
           <div className="pointer-events-none absolute inset-y-[16%] left-1/2 w-10 -translate-x-1/2 rounded-full border border-amber-300/40 bg-amber-100/10" />
         )}
 
+        {/* 시각적 디버깅 패널 (화면 우측 상단 모서리 신호등 HUD) */}
+        {showDebugPanel && (
+          <aside
+            aria-label="지공 인식 디버그 패널"
+            className="pointer-events-none absolute top-3 right-3 z-20 w-44 rounded-xl border border-white/15 bg-stone-950/75 p-2.5 text-[11px] text-stone-100 shadow-lg backdrop-blur-sm"
+          >
+            <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+              <span className="font-bold tracking-tight text-amber-300">
+                DEBUG · 지공 상태
+              </span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] text-stone-300">
+                EMA 4F
+              </span>
+            </div>
+
+            <ul className="space-y-1">
+              {DEFAULT_VIRTUAL_HOLES.map((hole) => {
+                const isClosed = coveredHoles[hole.index];
+                return (
+                  <li
+                    key={hole.index}
+                    className="flex items-center justify-between"
+                  >
+                    <span className="flex items-center gap-1.5 text-stone-200">
+                      <span
+                        className={`inline-block h-2.5 w-2.5 rounded-full ${
+                          isClosed
+                            ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                            : 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)]'
+                        }`}
+                      />
+                      <span>
+                        {hole.shortLabel}
+                        {hole.index === 0 ? '(뒤)' : ''}
+                      </span>
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] font-bold ${
+                        isClosed ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      {isClosed ? 'True' : 'False'}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="mt-1.5 border-t border-white/10 pt-1.5 font-mono text-[10px] text-stone-300">
+              <div className="flex justify-between">
+                <span>4↔5 3D:</span>
+                <span className="text-amber-200">
+                  {thumbDistance3D !== null ? thumbDistance3D.toFixed(3) : '--'}
+                </span>
+              </div>
+              <div className="flex justify-between text-stone-400">
+                <span>임계값:</span>
+                <span>≤ {thumbThreshold.toFixed(3)}</span>
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* 엄지손가락 15도 기울기 사용자 가이드 배너 (카메라 화면 하단 반투명 오버레이) */}
+        {isCameraOn && (
+          <div className="pointer-events-none absolute right-3 bottom-3 left-3 z-20 flex items-center gap-3 rounded-xl border border-amber-200/30 bg-stone-950/65 px-3 py-2 text-white backdrop-blur-sm">
+            {/* 15도 앞쪽 기울기 & 엄지 위치 미니 일러스트 */}
+            <svg
+              viewBox="0 0 44 44"
+              aria-hidden="true"
+              className="h-9 w-9 shrink-0"
+            >
+              <g transform="rotate(-15 22 22)">
+                <rect
+                  x="19"
+                  y="4"
+                  width="6"
+                  height="36"
+                  rx="3"
+                  fill="#fcd34d"
+                  fillOpacity="0.88"
+                />
+                <circle cx="22" cy="14" r="1.5" fill="#78350f" />
+                <circle cx="22" cy="22" r="1.5" fill="#78350f" />
+              </g>
+              {/* 카메라 방향에서 살짝 보이는 엄지 표현 */}
+              <circle
+                cx="14"
+                cy="16"
+                r="4"
+                fill="#4ade80"
+                fillOpacity="0.9"
+                stroke="#ffffff"
+                strokeWidth="1.2"
+              />
+              <path
+                d="M27 9 C32 10 34 14 33 18"
+                fill="none"
+                stroke="#fde68a"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+              <polygon points="33,20 30,16 36,17" fill="#fde68a" />
+            </svg>
+            <p className="text-xs leading-snug font-medium text-amber-50">
+              엄지손가락이 카메라에 살짝 보이도록 단소를{' '}
+              <strong className="text-amber-300">15도 정도 앞쪽</strong>으로
+              기울여 잡아보세요!
+            </p>
+          </div>
+        )}
+
         {!isCameraOn && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-center text-stone-300">
             <Camera className="h-10 w-10 text-stone-500" />
             <p className="text-sm font-medium">
               &lsquo;웹캠 시작&rsquo;을 누르면 5개의 가상 지공과 손가락 추적이 시작됩니다.
+            </p>
+            <p className="max-w-xs text-xs text-stone-400">
+              팁: 엄지손가락이 카메라에 살짝 보이도록 단소를 15도 정도 앞쪽으로 기울여 잡으면 뒷구멍 인식이 훨씬 정확해집니다.
             </p>
           </div>
         )}
@@ -345,7 +509,7 @@ export function RealtimeFingeringRecognizer({
         })}
       </div>
 
-      {/* 감지된 운지 율명 & 감도 조절 */}
+      {/* 감지된 운지 율명 & 엄지/지공 임계값 개별 조절 */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-stone-50 px-3.5 py-2.5 text-xs text-stone-600">
         <div className="flex flex-wrap items-center gap-3">
           <span>
@@ -362,18 +526,33 @@ export function RealtimeFingeringRecognizer({
           <span>모델: {isModelReady ? '준비 완료' : '로딩 중'}</span>
         </div>
 
-        <label className="flex items-center gap-2">
-          <span>구멍 판정 크기</span>
-          <input
-            type="range"
-            min={0.75}
-            max={1.45}
-            step={0.05}
-            value={radiusScale}
-            onChange={(e) => setRadiusScale(Number(e.target.value))}
-            className="w-24 accent-bamboo-600"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2">
+            <span>엄지 임계값 ({thumbThreshold.toFixed(3)})</span>
+            <input
+              type="range"
+              min={0.11}
+              max={0.23}
+              step={0.005}
+              value={thumbThreshold}
+              onChange={(e) => setThumbThreshold(Number(e.target.value))}
+              className="w-24 accent-amber-600"
+            />
+          </label>
+
+          <label className="flex items-center gap-2">
+            <span>앞 지공 크기</span>
+            <input
+              type="range"
+              min={0.75}
+              max={1.45}
+              step={0.05}
+              value={radiusScale}
+              onChange={(e) => setRadiusScale(Number(e.target.value))}
+              className="w-24 accent-bamboo-600"
+            />
+          </label>
+        </div>
       </div>
 
       {cameraError && (
@@ -384,4 +563,3 @@ export function RealtimeFingeringRecognizer({
     </div>
   );
 }
-

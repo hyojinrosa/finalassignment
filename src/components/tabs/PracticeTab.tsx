@@ -6,6 +6,7 @@ import type { DansoYulmyeong, HoleStates } from '../../types/danso';
 import { matchNoteByHoles } from '../../utils/fingeringDetection';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
+import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { ScoreViewer } from '../score/ScoreViewer';
 
 interface PracticeTabProps {
@@ -65,8 +66,8 @@ export function PracticeTab({
   );
   const pitchMatchedNote =
     analysis.matchedNote &&
-    analysis.centsOff !== null &&
-    Math.abs(analysis.centsOff) <= 35
+      analysis.centsOff !== null &&
+      Math.abs(analysis.centsOff) <= 35
       ? analysis.matchedNote
       : null;
   const isPitchMatched = pitchMatchedNote?.id === targetNote.id;
@@ -119,11 +120,10 @@ export function PracticeTab({
                 <img
                   src="/fairy.png"
                   alt="단소 요정 운지 가이드"
-                  className={`relative z-10 h-11 w-11 object-contain transition-transform duration-300 ${
-                    isFingeringMatched || isPitchMatched
-                      ? 'scale-115 drop-shadow-[0_0_10px_rgba(244,114,182,0.7)]'
-                      : ''
-                  }`}
+                  className={`relative z-10 h-11 w-11 object-contain transition-transform duration-300 ${isFingeringMatched || isPitchMatched
+                    ? 'scale-115 drop-shadow-[0_0_10px_rgba(244,114,182,0.7)]'
+                    : ''
+                    }`}
                 />
                 <span className="rounded-full bg-pink-50 px-2.5 py-1 text-[11px] font-bold text-pink-700">
                   {isFingeringMatched || isPitchMatched
@@ -138,24 +138,22 @@ export function PracticeTab({
                   key={note.id}
                   type="button"
                   onClick={() => setTargetNoteId(note.id)}
-                  className={`rounded-xl border py-2.5 text-center text-sm font-bold transition-colors ${
-                    note.id === targetNoteId
-                      ? 'border-bamboo-600 bg-bamboo-600 text-white'
-                      : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
-                  }`}
+                  className={`rounded-xl border py-2.5 text-center text-sm font-bold transition-colors ${note.id === targetNoteId
+                    ? 'border-bamboo-600 bg-bamboo-600 text-white'
+                    : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
                 >
                   <span className="block">{note.id}</span>
                   <span className="block text-[10px] font-medium opacity-80">
-                    {note.oheum}({note.oheumHanja})
+                    ({note.hanja})
                   </span>
                 </button>
               ))}
             </div>
             <p className="mt-3 text-xs text-stone-500">
-              목표: {targetNote.koreanName} · 오음 {targetNote.oheum}(
-              {targetNote.oheumHanja}) · {targetNote.westernNote}(
-              {targetNote.solfege}, {targetNote.frequencyHz.toFixed(1)} Hz) ·
-              막아야 할 지공{' '}
+              목표: {targetNote.koreanName}({targetNote.hanja}) ·{' '}
+              {targetNote.westernNote}({targetNote.solfege},{' '}
+              {targetNote.frequencyHz.toFixed(1)} Hz) · 막아야 할 지공{' '}
               {targetNote.holes
                 .map((closed, idx) => (closed ? `${idx + 1}공` : null))
                 .filter(Boolean)
@@ -165,11 +163,10 @@ export function PracticeTab({
 
           {/* 운지 & 음정 동시 판정 카드 */}
           <div
-            className={`rounded-2xl border p-5 shadow-sm transition-colors ${
-              isPerfect
-                ? 'border-emerald-400 bg-emerald-50/70'
-                : 'border-stone-200 bg-white'
-            }`}
+            className={`rounded-2xl border p-5 shadow-sm transition-colors ${isPerfect
+              ? 'border-emerald-400 bg-emerald-50/70'
+              : 'border-stone-200 bg-white'
+              }`}
           >
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-stone-900">
@@ -185,11 +182,10 @@ export function PracticeTab({
 
             <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
               <div
-                className={`rounded-xl border p-3 ${
-                  isFingeringMatched
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-stone-200 bg-stone-50 text-stone-600'
-                }`}
+                className={`rounded-xl border p-3 ${isFingeringMatched
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : 'border-stone-200 bg-stone-50 text-stone-600'
+                  }`}
               >
                 <p className="font-medium">손가락 운지</p>
                 <p className="mt-1 text-base font-bold">
@@ -202,11 +198,10 @@ export function PracticeTab({
               </div>
 
               <div
-                className={`rounded-xl border p-3 ${
-                  isPitchMatched
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-stone-200 bg-stone-50 text-stone-600'
-                }`}
+                className={`rounded-xl border p-3 ${isPitchMatched
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                  : 'border-stone-200 bg-stone-50 text-stone-600'
+                  }`}
               >
                 <p className="font-medium">마이크 음정</p>
                 <p className="mt-1 text-base font-bold">
@@ -236,11 +231,10 @@ export function PracticeTab({
                 onClick={
                   isListening ? stopListening : () => void startListening()
                 }
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition-colors ${
-                  isListening
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-amber-600 hover:bg-amber-700'
-                }`}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white transition-colors ${isListening
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-amber-600 hover:bg-amber-700'
+                  }`}
               >
                 {isListening ? (
                   <>
@@ -264,16 +258,13 @@ export function PracticeTab({
                 </p>
               </div>
               <div>
-                <p className="text-xs font-medium text-stone-500">
-                  국악 오음 · 율명
-                </p>
+                <p className="text-xs font-medium text-stone-500">국악 율명</p>
                 <p
-                  className={`mt-1 text-3xl font-extrabold ${
-                    isPitchMatched ? 'text-emerald-600' : 'text-bamboo-700'
-                  }`}
+                  className={`mt-1 text-3xl font-extrabold ${isPitchMatched ? 'text-emerald-600' : 'text-bamboo-700'
+                    }`}
                 >
                   {analysis.gugakNote
-                    ? `${analysis.gugakNote.oheum} · ${analysis.gugakNote.yulmyeong.id}`
+                    ? `${analysis.gugakNote.yulmyeong.id} (${analysis.gugakNote.yulmyeong.hanja})`
                     : '—'}
                 </p>
               </div>
@@ -303,18 +294,11 @@ export function PracticeTab({
         onSongComplete={onSongComplete}
       />
 
-      {/* 우측 하단 고정: 단소 불며 응원하는 아기 호랑이 마스코트 */}
-      <div className="pointer-events-none fixed right-4 bottom-24 z-40 hidden items-end gap-2 sm:flex">
-        <span className="rounded-2xl border border-amber-200 bg-white/95 px-3 py-1.5 text-xs font-extrabold text-amber-900 shadow-md">
-          {isPerfect ? '최고의 소리야! 🐯✨' : '어흥! 천천히 불어 보자!'}
-        </span>
-        <img
-          src="/tiger.png"
-          alt="응원하는 아기 호랑이 마스코트"
-          className="h-20 w-20 object-contain drop-shadow-md animate-bounce"
-          style={{ animationDuration: '2.4s' }}
-        />
-      </div>
+      <TigerCheerMascot
+        message={
+          isPerfect ? '최고의 소리야! 🐯✨' : '어흥! 천천히 불어 보자!'
+        }
+      />
     </div>
   );
 }

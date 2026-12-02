@@ -4,11 +4,11 @@ import {
   BookOpen,
   Camera,
   CheckCircle2,
-  Crown,
   Edit3,
   Gamepad2,
   HandMetal,
   Lock,
+  Music,
   Sparkles,
   Trophy,
 } from 'lucide-react';
@@ -55,31 +55,30 @@ const MENU_CARDS: MenuCardConfig[] = [
   },
   {
     path: '/virtual',
-    title: '가상 악기 연주',
-    subtitle: '악보를 보며 화면 터치로 연주하기',
+    title: '가상 단소 연주',
+    subtitle: '실물 비율 단소 지공을 터치하며 소리 익히기',
     icon: HandMetal,
     cardClasses:
       'border-amber-200 bg-gradient-to-br from-amber-50 to-orange-50/70 hover:border-amber-300 hover:shadow-amber-100/80',
     iconBgClasses: 'bg-amber-400 text-white',
   },
   {
+    path: '/song-practice',
+    title: '정간보 선율 연습',
+    subtitle: '아리랑·새야새야·도라지 정간보로 운지와 선율 익히기',
+    icon: Music,
+    cardClasses:
+      'border-teal-200 bg-gradient-to-br from-teal-50 to-emerald-50/70 hover:border-teal-300 hover:shadow-teal-100/80',
+    iconBgClasses: 'bg-teal-500 text-white',
+  },
+  {
     path: '/rhythm',
     title: '장단 리듬 게임',
-    subtitle: '율명 노트를 맞추며 장단을 익히는 게임 모드',
+    subtitle: '세마치·굿거리·자진모리 덩·쿵·따 구음 리듬 게임',
     icon: Gamepad2,
     cardClasses:
       'border-violet-200 bg-gradient-to-br from-violet-50 to-purple-50/70 hover:border-violet-300 hover:shadow-violet-100/80',
     iconBgClasses: 'bg-violet-400 text-white',
-  },
-  {
-    path: '/chatbot',
-    title: '세종대왕 챗봇',
-    subtitle: '단소 스승 세종대왕님과 대화하기',
-    badge: '준비 중',
-    icon: Crown,
-    cardClasses:
-      'border-rose-200 bg-gradient-to-br from-rose-50 to-pink-50/70 hover:border-rose-300 hover:shadow-rose-100/80',
-    iconBgClasses: 'bg-rose-400 text-white',
   },
 ];
 
@@ -96,33 +95,40 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
 
   return (
     <div className="space-y-6">
-      {/* 상단 환영 배너 + 이름 옆 배지 아이콘 */}
+      {/* 상단 환영 배너 + 이름 옆 배지 아이콘 + 둥둥 떠다니는 마스코트 */}
       <section className="relative overflow-hidden rounded-3xl border-2 border-amber-200/80 bg-gradient-to-r from-amber-100/80 via-rose-50 to-sky-100/80 p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-amber-800 shadow-2xs">
-              <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-              소리마루에 오신 것을 환영합니다!
-            </span>
+          <div className="flex items-center gap-4">
+            <img
+              src="/mascot.svg"
+              alt="소리마루 마스코트 캐릭터"
+              className="relative z-10 h-16 w-16 shrink-0 object-contain drop-shadow-sm animate-float-slow sm:h-20 sm:w-20"
+            />
+            <div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-amber-800 shadow-2xs">
+                <Sparkles className="h-3.5 w-3.5 text-amber-500" />
+                소리마루에 오신 것을 환영합니다!
+              </span>
 
-            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-              <h2 className="text-2xl font-black tracking-tight text-stone-900 sm:text-3xl">
-                반갑습니다, {displayName}님!
-              </h2>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                <h2 className="text-2xl font-black tracking-tight text-stone-900 sm:text-3xl">
+                  반갑습니다, {displayName}님!
+                </h2>
 
-              {primaryBadge && (
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold shadow-2xs ${primaryBadge.colorClass}`}
-                >
-                  <Award className="h-4 w-4" />
-                  {primaryBadge.label}
-                </span>
-              )}
+                {primaryBadge && (
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-extrabold shadow-2xs ${primaryBadge.colorClass}`}
+                  >
+                    <Award className="h-4 w-4" />
+                    {primaryBadge.label}
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-1 text-sm text-stone-600">
+                아래 메뉴에서 원하는 학습 모드를 선택해 단소 실력을 키워 보세요.
+              </p>
             </div>
-
-            <p className="mt-1 text-sm text-stone-600">
-              아래 메뉴에서 원하는 학습 모드를 선택해 단소 실력을 키워 보세요.
-            </p>
           </div>
 
           <button
@@ -164,9 +170,9 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
                   key={card.path}
                   type="button"
                   onClick={() => navigate(card.path)}
-                  className={`group flex items-start gap-4 rounded-3xl border-2 p-5 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${
-                    card.cardClasses
-                  } ${isFullWidthLast ? 'sm:col-span-2' : ''}`}
+                  className={`group flex items-start gap-4 rounded-3xl border-2 p-5 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${card.cardClasses} ${
+                    isFullWidthLast ? 'sm:col-span-2' : ''
+                  }`}
                 >
                   <span
                     className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-sm transition-transform group-hover:scale-105 ${card.iconBgClasses}`}
@@ -245,11 +251,10 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
                     <div
                       key={badge.id}
                       title={badge.description}
-                      className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-bold ${
-                        unlocked
-                          ? badge.colorClass
-                          : 'border-dashed border-stone-200 bg-white/70 text-stone-400'
-                      }`}
+                      className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-[11px] font-bold ${unlocked
+                        ? badge.colorClass
+                        : 'border-dashed border-stone-200 bg-white/70 text-stone-400'
+                        }`}
                     >
                       {unlocked ? (
                         <Award className="h-3.5 w-3.5 shrink-0" />

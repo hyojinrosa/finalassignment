@@ -1,4 +1,4 @@
-import { DANSO_NOTES } from '../../constants/dansoNotes';
+import { DANSO_NOTE_MAP } from '../../constants/dansoNotes';
 import type { DansoScore } from '../../constants/dansoScores';
 import type { DansoYulmyeong } from '../../types/danso';
 
@@ -20,10 +20,6 @@ const STAFF_Y_MAP: Record<
   임: { y: 68, hasFlat: true, stemDown: true },
   중: { y: 74, hasFlat: true, stemDown: false },
 };
-
-const NOTE_LOOKUP = Object.fromEntries(
-  DANSO_NOTES.map((note) => [note.id, note]),
-) as Record<DansoYulmyeong, (typeof DANSO_NOTES)[number]>;
 
 const STAFF_LINES = [44, 56, 68, 80, 92] as const;
 const NOTES_PER_ROW = 8;
@@ -110,7 +106,7 @@ export function StaffScoreView({
                 }
 
                 const pos = STAFF_Y_MAP[cell.note];
-                const meta = NOTE_LOOKUP[cell.note];
+                const meta = DANSO_NOTE_MAP[cell.note];
                 const isHalfNote = cell.duration >= 2;
                 const noteColor = isActive
                   ? '#059669'

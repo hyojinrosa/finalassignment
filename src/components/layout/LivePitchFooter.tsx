@@ -7,7 +7,7 @@ interface LivePitchFooterProps {
 
 /**
  * 화면 하단에 현재 연주 중인 서양 음명(C, D, E 등)과
- * 국악 율명(궁·상·각·치·우 / 중·임·무·황·태)을 실시간으로 크게 표시하는 도크.
+ * 단소 국악 율명(중·임·무·황·태)을 실시간으로 크게 표시하는 도크.
  */
 export function LivePitchFooter({ audioPitch }: LivePitchFooterProps) {
   const { isListening, analysis, error, startListening, stopListening } =
@@ -89,16 +89,16 @@ export function LivePitchFooter({ audioPitch }: LivePitchFooterProps) {
             </span>
           </div>
 
-          {/* 국악 율명 (궁·상·각·치·우 & 단소 율명) */}
+          {/* 국악 율명 (단소 기본 율명: 중·임·무·황·태) */}
           <div className="flex items-center justify-between rounded-xl border border-bamboo-500/30 bg-bamboo-50/70 px-4 py-2">
             <div>
               <span className="block text-[11px] font-semibold text-bamboo-700">
-                국악 오음 · 율명
+                국악 율명
               </span>
               <span className="text-xs text-stone-500">
                 {gugakNote
-                  ? `${gugakNote.yulmyeong.koreanName}(${gugakNote.yulmyeong.hanja})`
-                  : '궁 · 상 · 각 · 치 · 우'}
+                  ? `${gugakNote.yulmyeong.koreanName}(${gugakNote.yulmyeong.hanja}) · ${gugakNote.octaveMode}`
+                  : '중 · 임 · 무 · 황 · 태'}
               </span>
             </div>
             <div className="flex items-baseline gap-1.5">
@@ -107,11 +107,11 @@ export function LivePitchFooter({ audioPitch }: LivePitchFooterProps) {
                   gugakNote ? 'text-bamboo-700' : 'text-stone-300'
                 }`}
               >
-                {gugakNote ? gugakNote.oheum : '—'}
+                {gugakNote ? gugakNote.yulmyeong.id : '—'}
               </span>
               {gugakNote && (
                 <span className="text-lg font-extrabold text-amber-700 sm:text-xl">
-                  ({gugakNote.yulmyeong.id})
+                  ({gugakNote.yulmyeong.hanja})
                 </span>
               )}
             </div>

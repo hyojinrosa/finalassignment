@@ -4,6 +4,8 @@ export interface UserProgressData {
   bestJangdanScores: Record<string, number>;
   practicedSongs: string[];
   recentBadges: string[];
+  learningXp: number;
+  earnedStickers: string[];
   updatedAt: number;
 }
 
@@ -54,6 +56,8 @@ const DEFAULT_PROGRESS: UserProgressData = {
   bestJangdanScores: {},
   practicedSongs: [],
   recentBadges: [],
+  learningXp: 0,
+  earnedStickers: [],
   updatedAt: 0,
 };
 
@@ -86,6 +90,11 @@ export function loadUserProgress(): UserProgressData {
         : [],
       recentBadges: Array.isArray(parsed.recentBadges)
         ? parsed.recentBadges
+        : [],
+      learningXp:
+        typeof parsed.learningXp === 'number' ? parsed.learningXp : 0,
+      earnedStickers: Array.isArray(parsed.earnedStickers)
+        ? parsed.earnedStickers
         : [],
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
     };
@@ -155,7 +164,6 @@ export function recordSongPracticed(
 export function recordRhythmGameResult(
   current: UserProgressData,
   jangdanName: string,
-  songTitle: string,
   score: number,
 ): UserProgressData {
   const prevBest = current.bestJangdanScores[jangdanName] ?? 0;
@@ -167,9 +175,6 @@ export function recordRhythmGameResult(
   };
 
   const rhythmHighScore = Math.max(current.rhythmHighScore, score);
-  const practicedSongs = current.practicedSongs.includes(songTitle)
-    ? current.practicedSongs
-    : [...current.practicedSongs, songTitle];
 
   let recentBadges = current.recentBadges;
   if (isNewJangdanBest) {
@@ -188,7 +193,30 @@ export function recordRhythmGameResult(
     ...current,
     rhythmHighScore,
     bestJangdanScores,
-    practicedSongs,
+    recentBadges,
+  });
+}
+
+export function recordLearningStoryComplete(
+  current: UserProgressData,
+  storyTitle: string,
+  stickerLabel: string,
+  xpReward = 50,
+): UserProgressData {
+  const isFirstWatch = !current.earnedStickers.includes(stickerLabel);
+  const earnedStickers = isFirstWatch
+    ? [...current.earnedStickers, stickerLabel]
+    : current.earnedStickers;
+  const learningXp = current.learningXp + (isFirstWatch ? xpReward : 15);
+  const recentBadges = appendUniqueBadge(
+    current.recentBadges,
+    `${stickerLabel} 획득 (${storyTitle})`,
+  );
+
+  return persistProgress({
+    ...current,
+    learningXp,
+    earnedStickers,
     recentBadges,
   });
 }

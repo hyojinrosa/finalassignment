@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Volume2, Wind } from 'lucide-react';
-import { DANSO_HOLE_LABELS, DANSO_NOTES } from '../../constants/dansoNotes';
+import {
+  DANSO_HOLE_LABELS,
+  DANSO_NOTE_MAP,
+  getDansoFrequencyHz,
+  getDansoWesternLabel,
+  matchNoteByHoles,
+} from '../../constants/dansoNotes';
 import type { DansoYulmyeong, HoleStates } from '../../types/danso';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
+import { DansoTube, type DansoHolePosition } from '../common/DansoTube';
+import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { ScoreViewer, type PracticePulse } from '../score/ScoreViewer';
 
 /**
  * 실제 단소(총 길이 약 40cm, 내경 13mm/외경 20mm, 지공 지름 약 7.5mm)의
  * 비율에 맞춘 지공 상대 위치(%) 정보.
  */
-const DANSO_REAL_PROPORTIONS = [
+const DANSO_REAL_PROPORTIONS: readonly DansoHolePosition[] = [
   { index: 0, label: '제1공 (뒤·엄지)', topPercent: 45, isBack: true },
   { index: 1, label: '제2공 (왼손 검지)', topPercent: 51.2, isBack: false },
   { index: 2, label: '제3공 (왼손 중지)', topPercent: 61.2, isBack: false },
   { index: 3, label: '제4공 (오른손 중지)', topPercent: 71.2, isBack: false },
   { index: 4, label: '제5공 (아래 구멍)', topPercent: 81.2, isBack: false },
-] as const;
+];
 
 interface VirtualInstrumentTabProps {
   onSongComplete?: (songTitle: string) => void;
@@ -35,12 +43,18 @@ export function VirtualInstrumentTab({
   const engineRef = useRef<ToneDansoEngine | null>(null);
   const pulseSeqRef = useRef(0);
 
-  const matchedNote = DANSO_NOTES.find((note) =>
-    note.holes.every((closed, idx) => closed === holes[idx]),
-  );
+  const matchedNote = matchNoteByHoles(holes);
 
-  const baseFreq = matchedNote?.frequencyHz ?? 440;
-  const activeFreq = isYeokchwi ? baseFreq * 2 : baseFreq;
+  const activeFreq = matchedNote
+    ? getDansoFrequencyHz(matchedNote.id, isYeokchwi)
+    : isYeokchwi
+      ? 880
+      : 440;
+  const activeWesternNote = matchedNote
+    ? getDansoWesternLabel(matchedNote.id, isYeokchwi)
+    : isYeokchwi
+      ? 'A5'
+      : 'A4';
 
   useEffect(() => {
     const engine = new ToneDansoEngine();
@@ -76,11 +90,12 @@ export function VirtualInstrumentTab({
     nextHoles[index] = !nextHoles[index];
     setHoles(nextHoles);
 
-    const nextMatched = DANSO_NOTES.find((note) =>
-      note.holes.every((closed, idx) => closed === nextHoles[idx]),
-    );
-    const freq = nextMatched?.frequencyHz ?? 440;
-    const nextFreq = isYeokchwi ? freq * 2 : freq;
+    const nextMatched = matchNoteByHoles(nextHoles);
+    const nextFreq = nextMatched
+      ? getDansoFrequencyHz(nextMatched.id, isYeokchwi)
+      : isYeokchwi
+        ? 880
+        : 440;
 
     if (nextMatched) {
       emitVirtualPulse(nextMatched.id);
@@ -125,10 +140,10 @@ export function VirtualInstrumentTab({
 
   const handlePreviewNote = useCallback(
     (noteId: DansoYulmyeong) => {
-      const meta = DANSO_NOTES.find((n) => n.id === noteId);
+      const meta = DANSO_NOTE_MAP[noteId];
       if (!meta) return;
       void engineRef.current?.playSample({
-        frequencyHz: isYeokchwi ? meta.frequencyHz * 2 : meta.frequencyHz,
+        frequencyHz: getDansoFrequencyHz(meta.id, isYeokchwi),
         breathAmount: breathBrightness,
         vibratoDepth,
         durationSec: 0.7,
@@ -207,56 +222,16 @@ export function VirtualInstrumentTab({
               </span>
             </div>
 
-            <div className="relative h-[440px] w-14 rounded-full border-2 border-amber-800/35 bg-gradient-to-r from-amber-200 via-amber-100 to-amber-300 shadow-inner">
-              {/* 취구 */}
-              <div
-                className={`absolute top-[2%] left-1/2 h-3.5 w-7 -translate-x-1/2 rounded-b-full transition-colors ${
-                  isBlowing ? 'bg-sky-500' : 'bg-stone-800/85'
-                }`}
-                title="취구 (0cm)"
-              />
-
-              {/* 대나무 마디 장식선 */}
-              <div className="pointer-events-none absolute top-[28%] inset-x-0 h-[3px] bg-amber-700/25" />
-              <div className="pointer-events-none absolute top-[56%] inset-x-0 h-[2px] bg-amber-700/20" />
-              <div className="pointer-events-none absolute top-[88%] inset-x-0 h-[3px] bg-amber-700/25" />
-
-              {DANSO_REAL_PROPORTIONS.map((hole) => {
-                const isClosed = holes[hole.index];
-                return (
-                  <div
-                    key={hole.label}
-                    style={{ top: `${hole.topPercent}%` }}
-                    className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2"
-                  >
-                    {hole.isBack && (
-                      <span className="absolute top-1/2 -left-11 -translate-y-1/2 rounded bg-stone-700 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                        뒤·1공
-                      </span>
-                    )}
-
-                    <button
-                      type="button"
-                      aria-label={hole.label}
-                      onClick={() => toggleHole(hole.index)}
-                      className={`flex h-[22px] w-[22px] items-center justify-center rounded-full border-2 transition-all ${
-                        isClosed
-                          ? 'scale-110 border-emerald-700 bg-emerald-500 shadow-md ring-4 ring-emerald-500/25'
-                          : 'border-red-500 bg-white hover:bg-red-50'
-                      }`}
-                    >
-                      <span className="sr-only">{hole.label}</span>
-                    </button>
-
-                    {!hole.isBack && (
-                      <span className="pointer-events-none absolute top-1/2 left-8 -translate-y-1/2 whitespace-nowrap text-[10px] font-semibold text-stone-500">
-                        {hole.index + 1}공
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+            {/* 실제 대나무 단소 3D 입체 그래픽 */}
+            <DansoTube
+              holes={holes}
+              size="lg"
+              isBlowing={isBlowing}
+              showBackLabel
+              showFrontLabels
+              holePositions={DANSO_REAL_PROPORTIONS}
+              onToggleHole={toggleHole}
+            />
 
             <div className="flex items-center gap-2 text-xs">
               <button
@@ -290,13 +265,13 @@ export function VirtualInstrumentTab({
               <p className="text-xs text-stone-500">현재 운지에 해당하는 율명</p>
               <p className="mt-1 text-3xl font-extrabold text-bamboo-700">
                 {matchedNote
-                  ? `${matchedNote.id} (${matchedNote.hanja}) · ${matchedNote.oheum}(${matchedNote.oheumHanja})`
+                  ? `${matchedNote.id} (${matchedNote.hanja})`
                   : '사용자 지정 운지'}
               </p>
               <p className="mt-1 text-xs text-stone-500">
                 {matchedNote
-                  ? `${matchedNote.koreanName} · ${matchedNote.westernNote}(${matchedNote.solfege}, ${activeFreq.toFixed(1)} Hz)`
-                  : `기본 5음 외의 조합입니다. ${activeFreq.toFixed(1)} Hz로 재생됩니다.`}
+                  ? `${matchedNote.koreanName} · ${activeWesternNote}(${matchedNote.solfege}, ${activeFreq.toFixed(2)} Hz) · ${isYeokchwi ? '역취 2옥타브' : '평취 1옥타브'}`
+                  : `기본 5음 외의 조합입니다. ${activeFreq.toFixed(2)} Hz로 재생됩니다.`}
               </p>
             </div>
 
@@ -376,18 +351,13 @@ export function VirtualInstrumentTab({
         />
       </section>
 
-      {/* 우측 하단 고정: 단소 불며 응원하는 아기 호랑이 마스코트 */}
-      <div className="pointer-events-none fixed right-4 bottom-24 z-40 hidden items-end gap-2 sm:flex">
-        <span className="rounded-2xl border border-amber-200 bg-white/95 px-3 py-1.5 text-xs font-extrabold text-amber-900 shadow-md">
-          {matchedNote ? `${matchedNote.id} 소리 정말 맑다! 🐯` : '구멍을 눌러 소리를 내보자!'}
-        </span>
-        <img
-          src="/tiger.png"
-          alt="응원하는 아기 호랑이 마스코트"
-          className="h-20 w-20 object-contain drop-shadow-md animate-bounce"
-          style={{ animationDuration: '2.4s' }}
-        />
-      </div>
+      <TigerCheerMascot
+        message={
+          matchedNote
+            ? `${matchedNote.id} 소리 정말 맑다! 🐯`
+            : '구멍을 눌러 소리를 내보자!'
+        }
+      />
     </div>
   );
 }

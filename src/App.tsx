@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { LoadingScreen } from './components/common/LoadingScreen';
+import { SejongChatbot } from './components/chat/SejongChatbot';
 import { HomeMenuScreen } from './components/home/HomeMenuScreen';
 import { NameOnboardingModal } from './components/home/NameOnboardingModal';
 import { MainLayout } from './components/layout/MainLayout';
@@ -8,13 +9,14 @@ import { SettingsModal } from './components/settings/SettingsModal';
 import { LearningTab } from './components/tabs/LearningTab';
 import { PracticeTab } from './components/tabs/PracticeTab';
 import { RhythmGameTab } from './components/tabs/RhythmGameTab';
-import { SejongChatbotComingSoon } from './components/tabs/SejongChatbotComingSoon';
+import { SongPracticeTab } from './components/tabs/SongPracticeTab';
 import { VirtualInstrumentTab } from './components/tabs/VirtualInstrumentTab';
 import { useAudioPitch } from './hooks/useAudioPitch';
 import {
   clearUserProgress,
   getPrimaryBadge,
   loadUserProgress,
+  recordLearningStoryComplete,
   recordRhythmGameResult,
   recordSongPracticed,
   saveUserName,
@@ -62,10 +64,19 @@ export function App() {
     setProgress((prev) => recordSongPracticed(prev, songTitle));
   }, []);
 
-  const handleGameComplete = useCallback(
-    (jangdanName: string, songTitle: string, score: number) => {
+  const handleStoryComplete = useCallback(
+    (storyTitle: string, stickerLabel: string, xpReward: number) => {
       setProgress((prev) =>
-        recordRhythmGameResult(prev, jangdanName, songTitle, score),
+        recordLearningStoryComplete(prev, storyTitle, stickerLabel, xpReward),
+      );
+    },
+    [],
+  );
+
+  const handleGameComplete = useCallback(
+    (jangdanName: string, score: number) => {
+      setProgress((prev) =>
+        recordRhythmGameResult(prev, jangdanName, score),
       );
     },
     [],
@@ -100,7 +111,16 @@ export function App() {
               />
             }
           />
-          <Route path="/learning" element={<LearningTab />} />
+          <Route
+            path="/learning"
+            element={
+              <LearningTab
+                earnedStickers={progress.earnedStickers}
+                learningXp={progress.learningXp}
+                onStoryComplete={handleStoryComplete}
+              />
+            }
+          />
           <Route
             path="/practice"
             element={
@@ -118,18 +138,24 @@ export function App() {
             }
           />
           <Route
-            path="/rhythm"
+            path="/song-practice"
             element={
-              <RhythmGameTab
+              <SongPracticeTab
                 audioPitch={audioPitch}
-                onGameComplete={handleGameComplete}
+                onSongComplete={handleSongComplete}
               />
             }
           />
-          <Route path="/chatbot" element={<SejongChatbotComingSoon />} />
+          <Route
+            path="/rhythm"
+            element={<RhythmGameTab onGameComplete={handleGameComplete} />}
+          />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </MainLayout>
+
+      {/* 라우터 바깥 최상위 글로벌 플로팅 챗봇 (모든 화면 우측 하단 고정) */}
+      <SejongChatbot />
 
       <SettingsModal
         isOpen={isSettingsOpen}

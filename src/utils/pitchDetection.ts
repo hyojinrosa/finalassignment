@@ -1,4 +1,4 @@
-import { DANSO_NOTES } from '../constants/dansoNotes';
+import { DANSO_NOTES, getDansoFrequencyHz } from '../constants/dansoNotes';
 import type {
   DansoNote,
   GugakNoteMatch,
@@ -8,7 +8,9 @@ import type {
 
 const MIN_VOLUME_RMS = 0.01;
 const YIN_THRESHOLD = 0.15;
-const YIN_FALLBACK_THRESHOLD = 0.32;
+const YIN_FALLBACK_THRESHOLD = 0.3;
+const MIN_CLARITY_FOR_MATCH = 0.72;
+const MAX_DANSO_CENTS_WINDOW = 100;
 
 const WESTERN_NOTE_NAMES = [
   'C',
@@ -27,16 +29,13 @@ const WESTERN_NOTE_NAMES = [
 
 /**
  * YIN 알고리즘(de Cheveigné & Kawahara, 2002) 기반의 기본 주파수(Hz) 검출 함수.
- * 1) 차이 함수(Difference function)
- * 2) 누적 평균 정규화 차이 함수(CMNDF)
- * 3) 절대 임계값 탐색 + 골짜기 최소값 선택
- * 4) 포물선 보간(Parabolic interpolation)으로 정밀 주파수 산출
+ * 단소 평취(Ab4=415.3Hz) ~ 역취(F6=1396.92Hz) 음역을 포괄하도록 320~1650 Hz 범위를 기본 탐색합니다.
  */
 export function detectPitchYIN(
   buffer: Float32Array,
   sampleRate: number,
-  minFreq = 120,
-  maxFreq = 1800,
+  minFreq = 320,
+  maxFreq = 1650,
 ): { frequencyHz: number | null; clarity: number; volumeRms: number } {
   const bufferSize = buffer.length;
   let rmsSum = 0;
@@ -125,7 +124,7 @@ export function detectPitchYIN(
 }
 
 /**
- * 추출된 주파수(Hz)를 서양 음명(C, D, E 등 12평균율)과 센트 오차로 매핑합니다.
+ * 추출된 주파수(Hz)를 서양 음명(12평균율)과 센트 오차로 매핑합니다.
  */
 export function mapFrequencyToWesternNote(
   frequencyHz: number | null,
@@ -153,8 +152,8 @@ export function mapFrequencyToWesternNote(
 }
 
 /**
- * 추출된 주파수(Hz)를 국악 오음 율명(궁, 상, 각, 치, 우) 및 단소 율명(중, 임, 무, 황, 태)으로 매핑합니다.
- * 옥타브가 다른 경우(평취/역취)도 반음 거리(cents) 기준으로 가장 가까운 율명에 매칭합니다.
+ * 추출된 주파수(Hz)를 단소 기본 율명(중, 임, 무, 황, 태)의
+ * 평취(Ab4~F5) 및 역취(Ab5~F6) 기준 주파수와 1:1 매핑합니다.
  */
 export function mapFrequencyToGugakNote(
   frequencyHz: number | null,
@@ -164,23 +163,28 @@ export function mapFrequencyToGugakNote(
   }
 
   let closestNote: DansoNote = DANSO_NOTES[0];
+  let closestOctaveMode: '평취' | '역취' = '평취';
   let smallestCents = Infinity;
 
   for (const note of DANSO_NOTES) {
-    for (const octaveFactor of [0.5, 1, 2]) {
-      const targetFreq = note.frequencyHz * octaveFactor;
+    for (const isYeokchwi of [false, true]) {
+      const targetFreq = getDansoFrequencyHz(note.id, isYeokchwi);
       const cents = 1200 * Math.log2(frequencyHz / targetFreq);
       if (Math.abs(cents) < Math.abs(smallestCents)) {
         smallestCents = cents;
         closestNote = note;
+        closestOctaveMode = isYeokchwi ? '역취' : '평취';
       }
     }
   }
 
+  if (Math.abs(smallestCents) > MAX_DANSO_CENTS_WINDOW) {
+    return null;
+  }
+
   return {
-    oheum: closestNote.oheum,
-    oheumHanja: closestNote.oheumHanja,
     yulmyeong: closestNote,
+    octaveMode: closestOctaveMode,
     centsOff: Math.round(smallestCents),
   };
 }
@@ -190,11 +194,14 @@ export function analyzeAudioBuffer(
   sampleRate: number,
 ): PitchAnalysisResult {
   const { frequencyHz, clarity, volumeRms } = detectPitchYIN(buffer, sampleRate);
-  const westernNote = mapFrequencyToWesternNote(frequencyHz);
-  const gugakNote = mapFrequencyToGugakNote(frequencyHz);
+  const reliableFreq =
+    frequencyHz && clarity >= MIN_CLARITY_FOR_MATCH ? frequencyHz : null;
+
+  const westernNote = mapFrequencyToWesternNote(reliableFreq);
+  const gugakNote = mapFrequencyToGugakNote(reliableFreq);
 
   return {
-    frequencyHz,
+    frequencyHz: reliableFreq,
     clarity,
     volumeRms,
     westernNote,

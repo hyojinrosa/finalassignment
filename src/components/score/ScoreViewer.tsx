@@ -12,14 +12,16 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { DANSO_NOTES } from '../../constants/dansoNotes';
+import { DANSO_NOTE_MAP } from '../../constants/dansoNotes';
 import {
   DANSO_SAMPLE_SCORES,
   findNextPlayableIndex,
   type DansoScore,
 } from '../../constants/dansoScores';
+import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
 import type { DansoYulmyeong } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
+import { JeongganboViewer } from './JeongganboViewer';
 import { StaffScoreView } from './StaffScoreView';
 
 export type ScoreFormat = 'jeongganbo' | 'staff';
@@ -43,10 +45,6 @@ interface ScoreViewerProps {
   /** 한 곡을 끝까지 완주했을 때 호출되는 콜백 */
   onSongComplete?: (songTitle: string) => void;
 }
-
-const NOTE_LOOKUP = Object.fromEntries(
-  DANSO_NOTES.map((note) => [note.id, note]),
-) as Record<DansoYulmyeong, (typeof DANSO_NOTES)[number]>;
 
 /**
  * 학생들이 보고 연주할 수 있는 다기능 악보 뷰어.
@@ -101,7 +99,7 @@ export function ScoreViewer({
   const currentCell = selectedScore.cells[activeIndex];
   const currentTargetNote = currentCell?.note ?? null;
   const currentNoteMeta = currentTargetNote
-    ? NOTE_LOOKUP[currentTargetNote]
+    ? DANSO_NOTE_MAP[currentTargetNote]
     : null;
 
   useEffect(() => {
@@ -155,54 +153,21 @@ export function ScoreViewer({
     };
   }, [metronomeOn, bpm, selectedScore.beatsPerMeasure]);
 
-  // 2) 박자(duration)에 맞춘 부드러운 하이라이트 자동 이동 (박자 재생)
-  useEffect(() => {
-    if (!isBeatPlaying || isCompleted) {
-      setBeatProgress(0);
-      return undefined;
-    }
-
-    let rafId = 0;
-    let currentIdx = activeIndex;
-    let cellStartTime = performance.now();
-
-    const frame = (now: number) => {
-      const cell = selectedScore.cells[currentIdx];
-      if (!cell) {
-        setIsBeatPlaying(false);
-        setBeatProgress(0);
-        return;
-      }
-
-      const beatMs = (60 / bpm) * 1000;
-      const cellDurationMs = Math.max(250, cell.duration * beatMs);
-      const elapsed = now - cellStartTime;
-      const ratio = Math.min(1, elapsed / cellDurationMs);
-      setBeatProgress(ratio);
-
-      if (elapsed >= cellDurationMs) {
-        const nextIdx = currentIdx + 1;
-        if (nextIdx >= selectedScore.cells.length) {
-          setIsBeatPlaying(false);
-          setBeatProgress(0);
-          setIsCompleted(true);
-          onSongComplete?.(selectedScore.title);
-          return;
-        }
-        currentIdx = nextIdx;
-        cellStartTime = now;
-        setActiveIndex(nextIdx);
-        setBeatProgress(0);
-      }
-
-      rafId = requestAnimationFrame(frame);
-    };
-
-    rafId = requestAnimationFrame(frame);
-    return () => {
-      cancelAnimationFrame(rafId);
-    };
-  }, [isBeatPlaying, isCompleted, bpm, selectedScore.cells, activeIndex]);
+  // 2) 박자(duration)에 맞춘 부드러운 하이라이트 자동 이동 (공용 훅 사용)
+  useJeongganAutoPlayer({
+    isPlaying: isBeatPlaying,
+    isCompleted,
+    bpm,
+    cells: selectedScore.cells,
+    activeIndex,
+    onProgressChange: setBeatProgress,
+    onAdvanceCell: setActiveIndex,
+    onComplete: () => {
+      setIsBeatPlaying(false);
+      setIsCompleted(true);
+      onSongComplete?.(selectedScore.title);
+    },
+  });
 
   // 3) 실물 악기 모드(웹캠 운지 또는 마이크 음정) 연습 모드 자동 진행
   useEffect(() => {
@@ -573,85 +538,21 @@ export function ScoreViewer({
       {/* 악보 본문 (정간보 격자 또는 일반 오선보) */}
       <div className="mt-4">
         {scoreFormat === 'jeongganbo' ? (
-          <div className="grid grid-cols-4 gap-2 rounded-xl border-2 border-amber-800/30 bg-hanji p-3 sm:grid-cols-8">
-            {selectedScore.cells.map((cell, idx) => {
-              const meta = cell.note ? NOTE_LOOKUP[cell.note] : null;
-              const isActive = !isCompleted && activeIndex === idx;
-              const isPast =
-                isCompleted || (idx < activeIndex && cell.note !== null);
-              const spanClass =
-                cell.duration >= 2 ? 'col-span-2' : 'col-span-1';
-
-              return (
-                <button
-                  key={`${selectedScore.id}-${idx}`}
-                  type="button"
-                  disabled={!cell.note}
-                  onClick={() => {
-                    if (!cell.note) return;
-                    setIsBeatPlaying(false);
-                    setBeatProgress(0);
-                    setIsCompleted(false);
-                    setActiveIndex(idx);
-                    onPreviewNote?.(cell.note);
-                  }}
-                  className={`relative flex min-h-[82px] flex-col items-center justify-center overflow-hidden rounded-lg border p-2 text-center transition-all duration-300 ease-out ${spanClass} ${
-                    isActive
-                      ? 'scale-[1.03] border-emerald-600 bg-emerald-50 shadow-sm ring-2 ring-emerald-500/40'
-                      : isPast
-                        ? 'border-bamboo-500/30 bg-bamboo-50/60 text-bamboo-700'
-                        : cell.note
-                          ? 'border-amber-800/25 bg-white/95 hover:border-bamboo-500'
-                          : 'cursor-default border-dashed border-stone-300 bg-stone-100/60'
-                  }`}
-                >
-                  {/* 박자 진행에 맞춘 부드러운 하이라이트 진행 바 */}
-                  {isActive && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 left-0 bg-emerald-300/35 transition-[width] duration-75 ease-linear"
-                      style={{
-                        width: `${isBeatPlaying ? beatProgress * 100 : 100}%`,
-                      }}
-                    />
-                  )}
-
-                  <span className="relative z-10 flex w-full items-center justify-between text-[9px] font-medium text-stone-400">
-                    <span>{idx + 1}</span>
-                    {cell.duration > 1 && (
-                      <span className="rounded bg-amber-100 px-1 text-amber-800">
-                        {cell.duration}박
-                      </span>
-                    )}
-                  </span>
-
-                  {meta ? (
-                    <div className="relative z-10 flex flex-col items-center">
-                      <span
-                        className={`text-xl font-black ${
-                          isActive ? 'text-emerald-900' : 'text-stone-900'
-                        }`}
-                      >
-                        {meta.id}
-                      </span>
-                      <span className="text-[10px] font-semibold text-bamboo-700">
-                        {meta.hanja} · {meta.westernNote}
-                      </span>
-                      {cell.label && (
-                        <span className="mt-0.5 rounded bg-amber-100 px-1.5 text-[10px] font-medium text-amber-900">
-                          {cell.label}
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <span className="relative z-10 text-xs font-semibold text-stone-400">
-                      △ 쉼
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <JeongganboViewer
+            embedded
+            score={selectedScore}
+            activeCellIndex={isCompleted ? null : activeIndex}
+            beatProgress={beatProgress}
+            isBeatPlaying={isBeatPlaying}
+            isCompleted={isCompleted}
+            onSelectNote={(yulmyeong, idx) => {
+              setIsBeatPlaying(false);
+              setBeatProgress(0);
+              setIsCompleted(false);
+              setActiveIndex(idx);
+              onPreviewNote?.(yulmyeong);
+            }}
+          />
         ) : (
           <StaffScoreView
             score={selectedScore}

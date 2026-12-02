@@ -3,12 +3,10 @@ export type AppTabId =
   | 'learning'
   | 'practice'
   | 'virtual'
-  | 'rhythm'
-  | 'chatbot';
+  | 'song-practice'
+  | 'rhythm';
 
 export type DansoYulmyeong = '중' | '임' | '무' | '황' | '태';
-
-export type GugakOheum = '궁' | '상' | '각' | '치' | '우';
 
 /**
  * 단소 5지공 상태 (true = 막음, false = 뗌)
@@ -20,8 +18,6 @@ export interface DansoNote {
   id: DansoYulmyeong;
   hanja: string;
   koreanName: string;
-  oheum: GugakOheum;
-  oheumHanja: string;
   westernNote: string;
   solfege: string;
   frequencyHz: number;
@@ -38,9 +34,8 @@ export interface WesternNoteMatch {
 }
 
 export interface GugakNoteMatch {
-  oheum: GugakOheum;
-  oheumHanja: string;
   yulmyeong: DansoNote;
+  octaveMode: '평취' | '역취';
   centsOff: number;
 }
 

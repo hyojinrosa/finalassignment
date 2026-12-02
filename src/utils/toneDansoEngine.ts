@@ -1,6 +1,7 @@
 import * as Tone from 'tone';
 
 export interface ToneDansoPlayOptions {
+  /** 정확한 목표 주파수 (Hz) — 중 415.3, 임 466.16, 무 554.37, 황 622.25, 태 698.46 (역취 2배) */
   frequencyHz: number;
   breathAmount?: number;
   vibratoDepth?: number;
@@ -8,119 +9,138 @@ export interface ToneDansoPlayOptions {
 }
 
 /**
- * 실제 대나무 단소 음색(배음 + 취구 숨소리 어택)을 PCM 오디오 버퍼로 생성해
- * Tone.Sampler에 로드하고 Tone.Filter / Tone.Vibrato / Tone.Reverb 체인으로 재생하는 엔진.
+ * Tone.js 기반 관악기(단소) 음향 합성 엔진.
+ * - Sine(맑은 기본음) + Triangle(대나무 배음) 오실레이터 블렌딩
+ * - Bandpass 필터링된 Pink Noise(취구 바람/숨소리)
+ * - 부드러운 Attack/Release 엔벨로프 + 요성(Vibrato) + 잔향(Reverb)
  */
 export class ToneDansoEngine {
-  private sampler: Tone.Sampler | null = null;
-  private filter: Tone.Filter | null = null;
+  private sineOsc: Tone.Oscillator | null = null;
+  private triOsc: Tone.Oscillator | null = null;
+  private harmonicOsc: Tone.Oscillator | null = null;
+  private noise: Tone.Noise | null = null;
+
+  private sineGain: Tone.Gain | null = null;
+  private triGain: Tone.Gain | null = null;
+  private harmonicGain: Tone.Gain | null = null;
+  private noiseFilter: Tone.Filter | null = null;
+  private noiseGain: Tone.Gain | null = null;
+
+  private toneFilter: Tone.Filter | null = null;
   private vibrato: Tone.Vibrato | null = null;
+  private env: Tone.AmplitudeEnvelope | null = null;
   private reverb: Tone.Reverb | null = null;
+
   private initPromise: Promise<void> | null = null;
-  private activeMidiNote: string | null = null;
-
-  private buildSampleBuffer(
-    baseFreq: number,
-    sampleRate: number,
-    durationSec = 2.0,
-  ): AudioBuffer {
-    const length = Math.floor(sampleRate * durationSec);
-    const buffer = Tone.getContext().rawContext.createBuffer(
-      1,
-      length,
-      sampleRate,
-    );
-    const data = buffer.getChannelData(0);
-
-    for (let i = 0; i < length; i += 1) {
-      const t = i / sampleRate;
-      const attack = Math.min(1, t / 0.055);
-      const decay = Math.exp(-t * 0.45);
-      const envelope = attack * decay;
-
-      // 대나무 단소 배음 구조 (1차 기본음 + 2·3·4차 배음)
-      const fundamental = Math.sin(2 * Math.PI * baseFreq * t);
-      const harmonic2 = 0.28 * Math.sin(2 * Math.PI * baseFreq * 2 * t);
-      const harmonic3 = 0.12 * Math.sin(2 * Math.PI * baseFreq * 3 * t);
-      const harmonic4 = 0.04 * Math.sin(2 * Math.PI * baseFreq * 4 * t);
-
-      // 취구 첫 입김(chiff) + 지속 공기 마찰음
-      const chiffEnv = Math.exp(-t * 18);
-      const breathNoise = (Math.random() * 2 - 1) * (0.045 + 0.14 * chiffEnv);
-
-      data[i] =
-        (fundamental + harmonic2 + harmonic3 + harmonic4 + breathNoise) *
-        envelope *
-        0.48;
-    }
-
-    return buffer;
-  }
+  private isHolding = false;
+  private releaseTimer: number | null = null;
 
   async ensureInitialized(): Promise<void> {
-    if (this.sampler) return;
+    if (this.env) return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
       await Tone.start();
-      const sampleRate = Tone.getContext().sampleRate;
 
-      // 단소 기본 음역(중 A♭4=415.3Hz, 무 D♭5=554.37Hz, 태 F5=698.46Hz)에 맞춘 멀티 샘플 버퍼 생성
-      const sampleAb4 = new Tone.ToneAudioBuffer(
-        this.buildSampleBuffer(415.3, sampleRate),
-      );
-      const sampleDb5 = new Tone.ToneAudioBuffer(
-        this.buildSampleBuffer(554.37, sampleRate),
-      );
-      const sampleF5 = new Tone.ToneAudioBuffer(
-        this.buildSampleBuffer(698.46, sampleRate),
-      );
-
-      this.filter = new Tone.Filter({
+      this.toneFilter = new Tone.Filter({
         type: 'lowpass',
-        frequency: 2600,
+        frequency: 2800,
         Q: 0.9,
       });
 
       this.vibrato = new Tone.Vibrato({
         frequency: 5.2,
-        depth: 0.18,
+        depth: 0.16,
+      });
+
+      // 관악기 호흡처럼 부드러운 Attack & 자연스러운 Release
+      this.env = new Tone.AmplitudeEnvelope({
+        attack: 0.085,
+        decay: 0.14,
+        sustain: 0.85,
+        release: 0.24,
       });
 
       this.reverb = new Tone.Reverb({
-        decay: 1.6,
+        decay: 1.5,
         wet: 0.22,
       });
 
-      this.sampler = new Tone.Sampler({
-        urls: {
-          'G#4': sampleAb4,
-          'C#5': sampleDb5,
-          F5: sampleF5,
-        },
-        attack: 0.03,
-        release: 0.25,
-      });
+      // Sine + Triangle 혼합 오실레이터 구성
+      this.sineOsc = new Tone.Oscillator({ type: 'sine', frequency: 415.3 });
+      this.sineGain = new Tone.Gain(0.55);
 
-      this.sampler.chain(
-        this.filter,
+      this.triOsc = new Tone.Oscillator({ type: 'triangle', frequency: 415.3 });
+      this.triGain = new Tone.Gain(0.18);
+
+      this.harmonicOsc = new Tone.Oscillator({
+        type: 'sine',
+        frequency: 415.3 * 2,
+      });
+      this.harmonicGain = new Tone.Gain(0.11);
+
+      // 취구 바람(숨소리) 노이즈 체인
+      this.noise = new Tone.Noise('pink');
+      this.noiseFilter = new Tone.Filter({
+        type: 'bandpass',
+        frequency: 1750,
+        Q: 2.3,
+      });
+      this.noiseGain = new Tone.Gain(0.08);
+
+      this.sineOsc.connect(this.sineGain);
+      this.triOsc.connect(this.triGain);
+      this.harmonicOsc.connect(this.harmonicGain);
+      this.noise.connect(this.noiseFilter);
+      this.noiseFilter.connect(this.noiseGain);
+
+      this.sineGain.connect(this.toneFilter);
+      this.triGain.connect(this.toneFilter);
+      this.harmonicGain.connect(this.toneFilter);
+      this.noiseGain.connect(this.toneFilter);
+
+      this.toneFilter.chain(
         this.vibrato,
+        this.env,
         this.reverb,
         Tone.getDestination(),
       );
 
-      await Tone.loaded();
+      this.sineOsc.start();
+      this.triOsc.start();
+      this.harmonicOsc.start();
+      this.noise.start();
     })();
 
     return this.initPromise;
   }
 
-  private applyToneParams(options: ToneDansoPlayOptions): void {
-    const breathAmount = options.breathAmount ?? 0.5;
-    const vibratoDepth = options.vibratoDepth ?? 0.18;
+  private applyVoiceParams(
+    options: ToneDansoPlayOptions,
+    rampSec = 0.015,
+  ): void {
+    const freq = options.frequencyHz;
+    const breathAmount = options.breathAmount ?? 0.55;
+    const vibratoDepth = options.vibratoDepth ?? 0.16;
 
-    if (this.filter) {
-      this.filter.frequency.rampTo(1600 + breathAmount * 2200, 0.05);
+    this.sineOsc?.frequency.rampTo(freq, rampSec);
+    this.triOsc?.frequency.rampTo(freq, rampSec);
+    this.harmonicOsc?.frequency.rampTo(freq * 2, rampSec);
+
+    if (this.toneFilter) {
+      this.toneFilter.frequency.rampTo(
+        Math.min(4800, 1400 + breathAmount * 2400),
+        0.04,
+      );
+    }
+    if (this.noiseFilter) {
+      this.noiseFilter.frequency.rampTo(
+        Math.min(3200, Math.max(1100, freq * 2.1)),
+        0.04,
+      );
+    }
+    if (this.noiseGain) {
+      this.noiseGain.gain.rampTo(0.03 + breathAmount * 0.09, 0.04);
     }
     if (this.vibrato) {
       this.vibrato.depth.value = vibratoDepth;
@@ -129,53 +149,76 @@ export class ToneDansoEngine {
 
   async playSample(options: ToneDansoPlayOptions): Promise<void> {
     await this.ensureInitialized();
-    if (!this.sampler) return;
+    if (!this.env) return;
 
-    this.applyToneParams(options);
-    const noteName = Tone.Frequency(options.frequencyHz, 'hz').toNote();
-    this.sampler.triggerAttackRelease(noteName, options.durationSec ?? 0.85);
+    if (this.releaseTimer !== null) {
+      window.clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
+
+    this.isHolding = false;
+    this.applyVoiceParams(options, 0.005);
+
+    const duration = options.durationSec ?? 0.85;
+    this.env.triggerAttackRelease(duration);
   }
 
   async startHold(options: ToneDansoPlayOptions): Promise<void> {
     await this.ensureInitialized();
-    if (!this.sampler) return;
+    if (!this.env) return;
 
-    this.stopHold();
-    this.applyToneParams(options);
-    const noteName = Tone.Frequency(options.frequencyHz, 'hz').toNote();
-    this.activeMidiNote = noteName;
-    this.sampler.triggerAttack(noteName);
+    if (this.releaseTimer !== null) {
+      window.clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
+
+    this.applyVoiceParams(options, 0.005);
+    this.isHolding = true;
+    this.env.triggerAttack();
   }
 
   async updateHoldFrequency(options: ToneDansoPlayOptions): Promise<void> {
-    if (!this.sampler || !this.activeMidiNote) return;
-    const nextNote = Tone.Frequency(options.frequencyHz, 'hz').toNote();
-    if (nextNote !== this.activeMidiNote) {
-      this.sampler.triggerRelease(this.activeMidiNote);
-      this.activeMidiNote = nextNote;
-      this.applyToneParams(options);
-      this.sampler.triggerAttack(nextNote);
-    }
+    if (!this.env || !this.isHolding) return;
+    this.applyVoiceParams(options, 0.025);
   }
 
   stopHold(): void {
-    if (this.sampler && this.activeMidiNote) {
-      this.sampler.triggerRelease(this.activeMidiNote);
-      this.activeMidiNote = null;
+    if (this.env && this.isHolding) {
+      this.env.triggerRelease();
+      this.isHolding = false;
     }
   }
 
   dispose(): void {
+    if (this.releaseTimer !== null) {
+      window.clearTimeout(this.releaseTimer);
+      this.releaseTimer = null;
+    }
     this.stopHold();
-    this.sampler?.dispose();
-    this.filter?.dispose();
+    this.sineOsc?.stop();
+    this.triOsc?.stop();
+    this.harmonicOsc?.stop();
+    this.noise?.stop();
+
+    this.sineOsc?.dispose();
+    this.triOsc?.dispose();
+    this.harmonicOsc?.dispose();
+    this.noise?.dispose();
+    this.sineGain?.dispose();
+    this.triGain?.dispose();
+    this.harmonicGain?.dispose();
+    this.noiseFilter?.dispose();
+    this.noiseGain?.dispose();
+    this.toneFilter?.dispose();
     this.vibrato?.dispose();
+    this.env?.dispose();
     this.reverb?.dispose();
-    this.sampler = null;
-    this.filter = null;
-    this.vibrato = null;
-    this.reverb = null;
+
+    this.sineOsc = null;
+    this.triOsc = null;
+    this.harmonicOsc = null;
+    this.noise = null;
+    this.env = null;
     this.initPromise = null;
   }
 }
-

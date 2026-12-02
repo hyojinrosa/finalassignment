@@ -1,29 +1,43 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play, Volume2, Wind } from 'lucide-react';
-import { DANSO_HOLE_LABELS, DANSO_NOTES } from '../../constants/dansoNotes';
-import { DansoSynthesizer } from '../../utils/dansoSynth';
+import { Pause, Play, Volume2 } from 'lucide-react';
+import {
+  DANSO_HOLE_LABELS,
+  DANSO_NOTES,
+  getDansoFrequencyHz,
+  getDansoWesternLabel,
+} from '../../constants/dansoNotes';
+import { ToneDansoEngine } from '../../utils/toneDansoEngine';
+import { DansoAnatomyViewer } from '../learning/DansoAnatomyViewer';
+import { GugakStoryGallery } from '../learning/GugakStoryGallery';
 
-const FINGER_SHORT_NAMES = [
-  '왼손 엄지',
-  '왼손 검지',
-  '왼손 중지',
-  '오른손 중지',
-  '열어두기',
-] as const;
+interface LearningTabProps {
+  earnedStickers?: string[];
+  learningXp?: number;
+  onStoryComplete?: (
+    storyTitle: string,
+    stickerLabel: string,
+    xpReward: number,
+  ) => void;
+}
 
-export function LearningTab() {
+export function LearningTab({
+  earnedStickers = [],
+  learningXp = 0,
+  onStoryComplete,
+}: LearningTabProps) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
   const [withSound, setWithSound] = useState(true);
   const [breathMode, setBreathMode] = useState<'pyeong' | 'yeok'>('pyeong');
-  const synthRef = useRef<DansoSynthesizer | null>(null);
+  const synthRef = useRef<ToneDansoEngine | null>(null);
 
   const selectedNote = DANSO_NOTES[selectedIndex];
-  const octaveMultiplier = breathMode === 'yeok' ? 2 : 1;
-  const displayFreq = selectedNote.frequencyHz * octaveMultiplier;
+  const isYeokchwi = breathMode === 'yeok';
+  const displayFreq = getDansoFrequencyHz(selectedNote.id, isYeokchwi);
+  const displayWestern = getDansoWesternLabel(selectedNote.id, isYeokchwi);
 
   useEffect(() => {
-    const synth = new DansoSynthesizer();
+    const synth = new ToneDansoEngine();
     synthRef.current = synth;
     return () => {
       synth.dispose();
@@ -35,15 +49,13 @@ export function LearningTab() {
     if (!isAutoPlaying) return undefined;
 
     if (withSound) {
-      synthRef.current?.playOnce(
-        {
-          frequencyHz: DANSO_NOTES[selectedIndex].frequencyHz * octaveMultiplier,
-          harmonicAmount: 0.65,
-          breathAmount: 0.45,
-          vibratoEnabled: true,
-        },
-        1400,
-      );
+      void synthRef.current?.playSample({
+        frequencyHz: getDansoFrequencyHz(
+          DANSO_NOTES[selectedIndex].id,
+          isYeokchwi,
+        ),
+        durationSec: 1.4,
+      });
     }
 
     const timer = window.setInterval(() => {
@@ -53,37 +65,28 @@ export function LearningTab() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [isAutoPlaying, selectedIndex, withSound, octaveMultiplier]);
+  }, [isAutoPlaying, selectedIndex, withSound, isYeokchwi]);
 
   const handleSelectNote = (idx: number) => {
     setSelectedIndex(idx);
     if (withSound) {
-      synthRef.current?.playOnce(
-        {
-          frequencyHz: DANSO_NOTES[idx].frequencyHz * octaveMultiplier,
-          harmonicAmount: 0.65,
-          breathAmount: 0.45,
-          vibratoEnabled: true,
-        },
-        900,
-      );
+      void synthRef.current?.playSample({
+        frequencyHz: getDansoFrequencyHz(DANSO_NOTES[idx].id, isYeokchwi),
+        durationSec: 0.9,
+      });
     }
   };
 
   const handlePreviewSound = () => {
-    synthRef.current?.playOnce(
-      {
-        frequencyHz: displayFreq,
-        harmonicAmount: 0.65,
-        breathAmount: 0.45,
-        vibratoEnabled: true,
-      },
-      1000,
-    );
+    void synthRef.current?.playSample({
+      frequencyHz: displayFreq,
+      durationSec: 1.0,
+    });
   };
 
   return (
-    <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div className="space-y-6">
+      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* 왼쪽: 율명 선택 & 자동 학습 컨트롤 */}
       <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm lg:col-span-5">
         <div className="flex items-start justify-between gap-2">
@@ -157,7 +160,8 @@ export function LearningTab() {
         <div className="mt-4 space-y-2.5">
           {DANSO_NOTES.map((note, idx) => {
             const isSelected = idx === selectedIndex;
-            const freq = note.frequencyHz * octaveMultiplier;
+            const freq = getDansoFrequencyHz(note.id, isYeokchwi);
+            const western = getDansoWesternLabel(note.id, isYeokchwi);
             return (
               <button
                 key={note.id}
@@ -184,7 +188,7 @@ export function LearningTab() {
                       {note.koreanName} ({note.hanja})
                     </p>
                     <p className="text-xs text-stone-500">
-                      기준음 {note.westernNote}({note.solfege}) · {freq.toFixed(1)} Hz
+                      기준음 {western}({note.solfege}) · {freq.toFixed(2)} Hz
                     </p>
                   </div>
                 </div>
@@ -211,7 +215,7 @@ export function LearningTab() {
 
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-700">
-              {selectedNote.westernNote} ({displayFreq.toFixed(1)} Hz)
+              {displayWestern} ({displayFreq.toFixed(2)} Hz)
             </span>
             <button
               type="button"
@@ -228,62 +232,13 @@ export function LearningTab() {
           {selectedNote.description}
         </p>
 
-        <div className="mt-5 grid grid-cols-1 items-center gap-6 rounded-2xl bg-hanji p-6 sm:grid-cols-12">
-          {/* 단소 + 취구 호흡 애니메이션 + 손가락 이동 애니메이션 */}
-          <div className="flex flex-col items-center sm:col-span-5">
-            {/* 취구(입김) 애니메이션 */}
-            <div className="mb-2 flex items-center gap-2 rounded-full bg-sky-50 px-3 py-1 text-xs font-semibold text-sky-700 ring-1 ring-sky-200">
-              <Wind className="h-3.5 w-3.5 animate-breath-flow" />
-              <span>
-                {breathMode === 'pyeong'
-                  ? '부드러운 입김 (평취 · 45°)'
-                  : '빠르고 좁은 입김 (역취 · 45°)'}
-              </span>
-            </div>
-
-            <div className="relative flex flex-col items-center gap-3.5 rounded-full border-2 border-amber-800/30 bg-gradient-to-b from-amber-200 via-amber-100 to-amber-200 px-8 py-7 shadow-inner">
-              {/* 취구 */}
-              <div
-                className="relative mb-2 flex h-3.5 w-9 items-center justify-center rounded-full bg-stone-700/85"
-                title="취구 (입술 대는 곳)"
-              >
-                <span className="absolute -left-5 h-2 w-4 rounded-full bg-sky-400/60 blur-[1px] animate-breath-flow" />
-              </div>
-
-              {selectedNote.holes.map((isClosed, holeIdx) => (
-                <div
-                  key={DANSO_HOLE_LABELS[holeIdx]}
-                  className="relative flex items-center justify-center"
-                >
-                  {/* 제1공 뒷구멍 표시 */}
-                  {holeIdx === 0 && (
-                    <span className="absolute -left-12 rounded bg-stone-700 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      뒤
-                    </span>
-                  )}
-
-                  {/* 지공 원 */}
-                  <span
-                    className={`h-7 w-7 rounded-full border-2 transition-all duration-300 ${
-                      isClosed
-                        ? 'scale-105 border-emerald-700 bg-emerald-500 shadow-md ring-4 ring-emerald-500/20'
-                        : 'border-rose-400 bg-white'
-                    }`}
-                  />
-
-                  {/* 막는 손가락 슬라이드 애니메이션 */}
-                  <span
-                    className={`pointer-events-none absolute left-9 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold transition-all duration-300 ${
-                      isClosed
-                        ? 'translate-x-0 bg-emerald-600 text-white opacity-100 shadow-xs animate-finger-tap'
-                        : 'translate-x-4 bg-stone-200 text-stone-400 opacity-45'
-                    }`}
-                  >
-                    {FINGER_SHORT_NAMES[holeIdx]}
-                  </span>
-                </div>
-              ))}
-            </div>
+        <div className="mt-5 grid grid-cols-1 items-start gap-6 rounded-2xl bg-hanji p-6 sm:grid-cols-12">
+          {/* 3D 대나무 단소 해부도 + 반짝이는 부위별 핫스팟 */}
+          <div className="sm:col-span-5">
+            <DansoAnatomyViewer
+              selectedNote={selectedNote}
+              breathMode={breathMode}
+            />
           </div>
 
           {/* 5지공 상태 표 + 호흡 세기 바 */}
@@ -355,5 +310,13 @@ export function LearningTab() {
         </div>
       </div>
     </section>
+
+      {/* 하단: 넷플릭스 스타일 가로 스크롤 국악 이야기 갤러리 (숏폼 + 캐릭터 도슨트) */}
+      <GugakStoryGallery
+        earnedStickers={earnedStickers}
+        learningXp={learningXp}
+        onStoryComplete={onStoryComplete}
+      />
+    </div>
   );
 }
