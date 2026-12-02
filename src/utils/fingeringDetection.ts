@@ -61,6 +61,8 @@ export interface DetectHolesOptions {
   thumbThreshold?: number;
   /** 허공 운지(Air-Danso) 모드에서 가상 제1공 원 위 손가락 겹침도 함께 허용할지 여부 */
   allowVirtualHole0Touch?: boolean;
+  /** 인접 지공 경계에서 거리가 더 가까운 지공 1개에 우선순위를 부여하는 soft-overlap 보정 */
+  useDistancePriority?: boolean;
 }
 
 /**
@@ -124,6 +126,7 @@ export function detectCoveredHolesWithMetrics(
     radiusScale = 1,
     thumbThreshold = DEFAULT_THUMB_THRESHOLD,
     allowVirtualHole0Touch = false,
+    useDistancePriority = true,
   } = options;
 
   const result: HoleStates = [false, false, false, false, false];
@@ -171,31 +174,64 @@ export function detectCoveredHolesWithMetrics(
     }
   }
 
-  // 2) 제2공~제5공 (앞 지공): 가상 지공 원 충돌 판정
-  for (const hole of holes) {
-    if (hole.index === 0) continue;
+  // 2) 제2공~제5공 (앞 지공): 거리 기반 우선순위(soft-overlap 경계 보정) 포함 판정
+  const frontHoles = holes.filter((h) => h.index !== 0);
 
-    const fingerThreshold = hole.radius * radiusScale;
-    let isCovered = false;
-
+  if (useDistancePriority) {
     for (const hand of handsLandmarks) {
       for (const lmIndex of FRONT_FINGER_LANDMARKS) {
         const lm = hand[lmIndex];
         if (!lm) continue;
 
-        const dx = (lm.x - hole.x) * aspectRatio;
-        const dy = lm.y - hole.y;
-        const distance = Math.hypot(dx, dy);
+        let nearestHoleIndex: number | null = null;
+        let nearestRatio = Number.POSITIVE_INFINITY;
 
-        if (distance <= fingerThreshold) {
-          isCovered = true;
-          break;
+        for (const hole of frontHoles) {
+          // soft-overlap 경계(1.06x) 내에서 가장 가까운 지공 1개에 우선순위 부여
+          const strictRadius = hole.radius * radiusScale;
+          const softRadius = strictRadius * 1.06;
+          const dx = (lm.x - hole.x) * aspectRatio;
+          const dy = lm.y - hole.y;
+          const distance = Math.hypot(dx, dy);
+
+          if (distance <= softRadius) {
+            const normalizedRatio = distance / Math.max(strictRadius, 0.0001);
+            if (normalizedRatio < nearestRatio) {
+              nearestRatio = normalizedRatio;
+              nearestHoleIndex = hole.index;
+            }
+          }
+        }
+
+        if (nearestHoleIndex !== null) {
+          result[nearestHoleIndex] = true;
         }
       }
-      if (isCovered) break;
     }
+  } else {
+    for (const hole of frontHoles) {
+      const fingerThreshold = hole.radius * radiusScale;
+      let isCovered = false;
 
-    result[hole.index] = isCovered;
+      for (const hand of handsLandmarks) {
+        for (const lmIndex of FRONT_FINGER_LANDMARKS) {
+          const lm = hand[lmIndex];
+          if (!lm) continue;
+
+          const dx = (lm.x - hole.x) * aspectRatio;
+          const dy = lm.y - hole.y;
+          const distance = Math.hypot(dx, dy);
+
+          if (distance <= fingerThreshold) {
+            isCovered = true;
+            break;
+          }
+        }
+        if (isCovered) break;
+      }
+
+      result[hole.index] = isCovered;
+    }
   }
 
   return {
@@ -267,18 +303,36 @@ export class FingeringSmoother {
       0, 0, 0, 0, 0,
     ];
 
+    // 최근 N(최대 3) 프레임 중 최빈(modal) 지공 조합 계산
+    const recentModalSlice = this.history.slice(-3);
+    const comboCounts = new Map<string, { count: number; holes: HoleStates }>();
+    let modalCombo: HoleStates | null = null;
+    let modalMaxCount = 0;
+
+    for (const frame of recentModalSlice) {
+      const key = frame.map((v) => (v ? '1' : '0')).join('');
+      const prevEntry = comboCounts.get(key);
+      const count = (prevEntry?.count ?? 0) + 1;
+      comboCounts.set(key, { count, holes: frame });
+      if (count > modalMaxCount) {
+        modalMaxCount = count;
+        modalCombo = frame;
+      }
+    }
+
     for (let i = 0; i < 5; i += 1) {
       const sample = raw[i] ? 1 : 0;
 
       // EMA 갱신
       this.ema[i] = this.emaAlpha * sample + (1 - this.emaAlpha) * this.ema[i];
 
-      // 최근 N프레임 단순 평균
+      // 최근 N프레임 단순 평균 + 최빈 조합(modal) 보정
       const windowAvg =
         this.history.reduce((sum, frame) => sum + (frame[i] ? 1 : 0), 0) /
         this.history.length;
+      const modalVote = modalCombo && modalMaxCount >= 2 ? (modalCombo[i] ? 1 : 0) : windowAvg;
 
-      const score = 0.5 * windowAvg + 0.5 * this.ema[i];
+      const score = 0.35 * windowAvg + 0.4 * this.ema[i] + 0.25 * modalVote;
       blendedScores[i] = score;
 
       // 제1공(엄지 뒷구멍)은 사각지대 끊김 방지를 위해 더 관대한 디바운싱 임계값 사용

@@ -13,23 +13,38 @@ import {
   DANSO_NOTES,
   getDansoFrequencyHz,
   getDansoWesternLabel,
-  inferIntendedNoteFromHoles,
 } from '../../constants/dansoNotes';
 import {
   buildCellSubEvents,
   type JeongganCell,
 } from '../../constants/dansoScores';
-import { useBreathDetector } from '../../hooks/useBreathDetector';
+import {
+  getHandSizeScale,
+  type HandSizeOption,
+} from '../../constants/handSize';
+import {
+  computeBreathDynamicGain,
+  useBreathDetector,
+} from '../../hooks/useBreathDetector';
 import { useMultiTouchHoles } from '../../hooks/useMultiTouchHoles';
+import { useStabilizedHoleCombination } from '../../hooks/useStabilizedHoleCombination';
 import type {
-  DansoNote,
   DansoScoreYulmyeong,
   DansoYulmyeong,
   HoleStates,
 } from '../../types/danso';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
+import type { PlaybackOrderMode } from '../../utils/playbackSequence';
+import { loadUserProgress } from '../../utils/userProgressStorage';
+import {
+  loadVirtualDansoSettings,
+  saveVirtualDansoSettings,
+  type VirtualDansoConfig,
+} from '../../utils/virtualDansoSettings';
+import { BreathGauge } from '../common/BreathGauge';
 import { DansoTube, type DansoHolePosition } from '../common/DansoTube';
 import { FullscreenButton } from '../common/FullscreenButton';
+import { HandSizeSelector } from '../common/HandSizeSelector';
 import { ScaledDansoStage } from '../common/ScaledDansoStage';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
@@ -53,12 +68,43 @@ type VirtualInputMode = 'air-danso' | 'multi-touch';
 const TRANSITION_DEBOUNCE_MS = 40;
 
 interface VirtualInstrumentTabProps {
+  studentId?: string;
+  handSize?: HandSizeOption;
+  playbackOrderMode?: PlaybackOrderMode;
+  onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
+  onHandSizeChange?: (next: HandSizeOption) => void;
   onSongComplete?: (songTitle: string) => void;
 }
 
 export function VirtualInstrumentTab({
+  studentId,
+  handSize,
+  playbackOrderMode,
+  onPlaybackOrderModeChange,
+  onHandSizeChange,
   onSongComplete,
 }: VirtualInstrumentTabProps) {
+  const initialHandSize = handSize ?? loadUserProgress().handSize;
+  const [dansoSettings, setDansoSettings] = useState<VirtualDansoConfig>(() =>
+    loadVirtualDansoSettings(studentId, initialHandSize),
+  );
+  const activeHandSize = handSize ?? dansoSettings.handSizeOption;
+  const handSizeScale = getHandSizeScale(activeHandSize);
+
+  const handleSelectHandSize = useCallback(
+    (next: HandSizeOption) => {
+      const updated: VirtualDansoConfig = {
+        ...dansoSettings,
+        handSizeOption: next,
+        holeSpacingScale: getHandSizeScale(next),
+      };
+      setDansoSettings(updated);
+      saveVirtualDansoSettings(studentId, updated);
+      onHandSizeChange?.(next);
+    },
+    [dansoSettings, onHandSizeChange, studentId],
+  );
+
   const [inputMode, setInputMode] = useState<VirtualInputMode>('air-danso');
   const [breathGateOn, setBreathGateOn] = useState(false);
   const [isBlowing, setIsBlowing] = useState(false);
@@ -94,20 +140,18 @@ export function VirtualInstrumentTab({
   const activeRawHoles =
     inputMode === 'air-danso' ? airRawHoles : touchRawHoles;
 
-  // 40ms 과도기 필터링(Debounce) 후 확정된 조합 상태 및 추론 결과
-  const [settledHoles, setSettledHoles] = useState<HoleStates>(activeRawHoles);
-  const [resolvedState, setResolvedState] = useState<{
-    note: DansoNote | null;
-    isExact: boolean;
-  }>(() => inferIntendedNoteFromHoles(activeRawHoles, null));
+  // 40ms 과도기 필터링(Debounce) + 최근 3프레임 Modal 상태 추론
+  const { settledHoles, matchedNote, isExactMatch } =
+    useStabilizedHoleCombination(activeRawHoles, {
+      debounceMs: TRANSITION_DEBOUNCE_MS,
+      modalFrames: 3,
+    });
 
   const engineRef = useRef<ToneDansoEngine | null>(null);
   const pulseSeqRef = useRef(0);
-  const lastValidNoteRef = useRef<DansoNote | null>(resolvedState.note);
   const prevPlayedNoteIdRef = useRef<DansoYulmyeong | null>(null);
   const prevSustainingRef = useRef(false);
 
-  const matchedNote = resolvedState.note;
   const activeFreq = matchedNote
     ? getDansoFrequencyHz(matchedNote.id, isYeokchwi)
     : isYeokchwi
@@ -146,26 +190,7 @@ export function VirtualInstrumentTab({
     });
   }, []);
 
-  // 1) 과도기 필터링: 40ms 디바운스 후 전체 지공 조합 확정 + 의도된 운지 추론
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setSettledHoles([...activeRawHoles] as HoleStates);
-      const inferred = inferIntendedNoteFromHoles(
-        activeRawHoles,
-        lastValidNoteRef.current,
-      );
-      if (inferred.note && inferred.isExact) {
-        lastValidNoteRef.current = inferred.note;
-      }
-      setResolvedState(inferred);
-    }, TRANSITION_DEBOUNCE_MS);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [activeRawHoles]);
-
-  // 2) 확정된 조합 음(State-to-Note) + 입바람 게이트(Attack/Release) 연동
+  // 1) 확정된 조합 음(State-to-Note) + 입바람 게이트(Attack/Release) 연동
   useEffect(() => {
     const noteId = matchedNote?.id ?? null;
     const justStartedSustaining =
@@ -216,13 +241,15 @@ export function VirtualInstrumentTab({
     vibratoDepth,
   ]);
 
-  // 3) 입바람 세기(RMS 정규화 값)를 Tone.js 마스터 게인(다이내믹스)에 실시간 연동
+  // 2) 입바람 세기(RMS 정규화 값)를 Tone.js 마스터 게인(다이내믹스)에 실시간 연동
   useEffect(() => {
     if (isMicBreathActive) {
-      const dynamicGain = breathDetector.isBlowing
-        ? 0.28 + breathDetector.breathIntensity * 0.92
-        : 0.12;
-      engineRef.current?.setOutputGain(dynamicGain);
+      engineRef.current?.setOutputGain(
+        computeBreathDynamicGain(
+          breathDetector.isBlowing,
+          breathDetector.breathIntensity,
+        ),
+      );
     } else {
       engineRef.current?.setOutputGain(1);
     }
@@ -437,84 +464,94 @@ export function VirtualInstrumentTab({
 
         {/* 60% 연주 무대 (AI 카메라 허공 운지 또는 멀티터치 가상 단소) / 40% 조합 상태 매핑 패널 */}
         <div className="mt-5 grid flex-grow grid-cols-1 items-stretch gap-6 lg:grid-cols-[3fr_2fr]">
-          {inputMode === 'air-danso' ? (
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2 text-xs">
-                <span className="font-bold text-emerald-900">
-                  {isMicBreathActive
-                    ? '마이크 호흡 연동 중: 손가락으로 지공을 막고 취구에 바람을 불면 소리가 납니다.'
-                    : '허공에서 손가락을 반투명 단소 구멍에 올리면 조합에 맞춰 소리가 납니다.'}
-                </span>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-emerald-800">
-                  <input
-                    type="checkbox"
-                    checked={airAutoSound}
-                    disabled={isMicBreathActive}
-                    onChange={(e) => setAirAutoSound(e.target.checked)}
-                    className="accent-emerald-600"
-                  />
-                  <span>
-                    {isMicBreathActive
-                      ? '호흡 연동 우선 적용 중'
-                      : '허공 운지 시 자동 소리 내기'}
-                  </span>
-                </label>
-              </div>
+          <div className="flex flex-col gap-3">
+            {/* 손 크기별 지공 간격 맞춤 설정 (작은 손 0.7x / 기본 1.0x / 큰 손 1.15x) */}
+            <HandSizeSelector
+              value={activeHandSize}
+              onChange={handleSelectHandSize}
+            />
 
-              <RealtimeFingeringRecognizer
-                airDansoOverlay
-                onCoveredHolesChange={handleAirCoveredHolesChange}
-                onHandsCountChange={setAirHandsCount}
-              />
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3">
-              <ScaledDansoStage
-                scale={dansoScale}
-                onScaleChange={setDansoScale}
-                containerClassName="min-h-[62vh]"
-                topRightOverlay={
-                  <div className="pointer-events-none absolute top-4 right-4 z-20 flex flex-col items-center">
-                    {matchedNote && (
-                      <span
-                        aria-hidden="true"
-                        className="-mb-1 text-sm animate-float-heart"
-                      >
-                        💖✨
-                      </span>
-                    )}
-                    <img
-                      src="/fairy.png"
-                      alt="단소 요정"
-                      className={`h-14 w-14 object-contain transition-transform duration-300 ${
-                        matchedNote
-                          ? 'scale-110 drop-shadow-[0_0_10px_rgba(244,114,182,0.75)]'
-                          : 'opacity-85'
-                      }`}
+            {inputMode === 'air-danso' ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2 text-xs">
+                  <span className="font-bold text-emerald-900">
+                    {isMicBreathActive
+                      ? '마이크 호흡 연동 중: 손가락으로 지공을 막고 취구에 바람을 불면 소리가 납니다.'
+                      : '허공에서 손가락을 반투명 단소 구멍에 올리면 조합에 맞춰 소리가 납니다.'}
+                  </span>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-emerald-800">
+                    <input
+                      type="checkbox"
+                      checked={airAutoSound}
+                      disabled={isMicBreathActive}
+                      onChange={(e) => setAirAutoSound(e.target.checked)}
+                      className="accent-emerald-600"
                     />
-                    <span className="mt-0.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-pink-700 shadow-2xs">
-                      {matchedNote
-                        ? `${matchedNote.id} 조합!`
-                        : 'Pointer 멀티터치'}
+                    <span>
+                      {isMicBreathActive
+                        ? '호흡 연동 우선 적용 중'
+                        : '허공 운지 시 자동 소리 내기'}
                     </span>
-                  </div>
-                }
-              >
-                <DansoTube
-                  holes={settledHoles}
-                  size="zoom"
-                  isBlowing={isAudioSustaining}
-                  showBreathFlow={isAudioSustaining}
-                  showBackLabel
-                  showFrontLabels
-                  holePositions={DANSO_REAL_PROPORTIONS}
-                  onHolePointerDown={handleHolePointerDown}
-                  onHolePointerUp={handleHolePointerUp}
-                  onHolePointerLeave={handleHolePointerLeave}
+                  </label>
+                </div>
+
+                <RealtimeFingeringRecognizer
+                  airDansoOverlay
+                  handSizeScale={handSizeScale}
+                  onCoveredHolesChange={handleAirCoveredHolesChange}
+                  onHandsCountChange={setAirHandsCount}
                 />
-              </ScaledDansoStage>
-            </div>
-          )}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <ScaledDansoStage
+                  scale={dansoScale}
+                  onScaleChange={setDansoScale}
+                  containerClassName="min-h-[62vh]"
+                  topRightOverlay={
+                    <div className="pointer-events-none absolute top-4 right-4 z-20 flex flex-col items-center">
+                      {matchedNote && (
+                        <span
+                          aria-hidden="true"
+                          className="-mb-1 text-sm animate-float-heart"
+                        >
+                          💖✨
+                        </span>
+                      )}
+                      <img
+                        src="/fairy.png"
+                        alt="단소 요정"
+                        className={`h-14 w-14 object-contain transition-transform duration-300 ${
+                          matchedNote
+                            ? 'scale-110 drop-shadow-[0_0_10px_rgba(244,114,182,0.75)]'
+                            : 'opacity-85'
+                        }`}
+                      />
+                      <span className="mt-0.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-pink-700 shadow-2xs">
+                        {matchedNote
+                          ? `${matchedNote.id} 조합!`
+                          : 'Pointer 멀티터치'}
+                      </span>
+                    </div>
+                  }
+                >
+                  <DansoTube
+                    holes={settledHoles}
+                    size="zoom"
+                    isBlowing={isAudioSustaining}
+                    showBreathFlow={isAudioSustaining}
+                    showBackLabel
+                    showFrontLabels
+                    holePositions={DANSO_REAL_PROPORTIONS}
+                    handSizeScale={handSizeScale}
+                    onHolePointerDown={handleHolePointerDown}
+                    onHolePointerUp={handleHolePointerUp}
+                    onHolePointerLeave={handleHolePointerLeave}
+                  />
+                </ScaledDansoStage>
+              </div>
+            )}
+          </div>
 
           {/* 오른쪽(40%): 지공 조합 State-to-Note 모니터 + 매핑 테이블 + 음색 설정 */}
           <div className="space-y-4">
@@ -526,7 +563,7 @@ export function VirtualInstrumentTab({
                 </p>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
                   <ShieldCheck className="h-3 w-3" />
-                  {resolvedState.isExact
+                  {isExactMatch
                     ? `${TRANSITION_DEBOUNCE_MS}ms 안정화 일치`
                     : `${TRANSITION_DEBOUNCE_MS}ms 과도기 필터 추론`}
                 </span>
@@ -577,116 +614,21 @@ export function VirtualInstrumentTab({
             </div>
 
             {/* 1.5 마이크 입바람 호흡 인식 & 실시간 호흡 게이지 / 민감도 조절 */}
-            <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <Wind className="h-4 w-4 text-sky-700" />
-                  <span className="font-bold text-sky-950">
-                    입바람 호흡 인식 (Breath Gate)
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleToggleMicBreath()}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    isMicBreathActive
-                      ? 'bg-red-500 text-white hover:bg-red-600'
-                      : 'bg-sky-600 text-white hover:bg-sky-700'
-                  }`}
-                >
-                  {isMicBreathActive ? (
-                    <>
-                      <MicOff className="h-3 w-3" />
-                      마이크 끄기
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-3 w-3" />
-                      마이크 켜기
-                    </>
-                  )}
-                </button>
-              </div>
-
-              {breathDetector.error && (
-                <p className="mt-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-[11px] font-medium text-red-700">
-                  {breathDetector.error}
-                </p>
-              )}
-
-              {/* 실시간 호흡 게이지 + 임계값 기준선 */}
-              <div className="mt-3">
-                <div className="mb-1 flex items-center justify-between text-[11px]">
-                  <span className="font-semibold text-stone-700">
-                    실시간 호흡 세기 게이지
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 font-bold ${
-                      isMicBreathActive
-                        ? breathDetector.isBlowing
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : 'bg-white text-sky-700'
-                        : 'bg-stone-200/80 text-stone-600'
-                    }`}
-                  >
-                    {isMicBreathActive
-                      ? breathDetector.isBlowing
-                        ? `바람 감지됨! (${Math.round(breathDetector.breathIntensity * 100)}%)`
-                        : '취구에 바람을 불어주세요'
-                      : '마이크 꺼짐 (버튼/자동 모드)'}
-                  </span>
-                </div>
-                <div className="relative h-3.5 w-full overflow-hidden rounded-full bg-white shadow-inner ring-1 ring-sky-200/80">
-                  <div
-                    className={`h-full rounded-full transition-[width,background-color] duration-75 ${
-                      breathDetector.isBlowing
-                        ? 'bg-gradient-to-r from-sky-400 via-emerald-400 to-emerald-500'
-                        : 'bg-sky-300'
-                    }`}
-                    style={{
-                      width: `${Math.round(breathDetector.breathIntensity * 100)}%`,
-                    }}
-                  />
-                  {/* 현재 민감도 임계값 마커 */}
-                  <div
-                    title={`감지 기준선 (RMS ${breathDetector.threshold.toFixed(3)})`}
-                    className="absolute inset-y-0 w-0.5 bg-amber-500 shadow-[0_0_4px_rgba(245,158,11,0.9)]"
-                    style={{
-                      left: `${Math.min(
-                        92,
-                        Math.max(
-                          8,
-                          (breathDetector.threshold /
-                            Math.max(0.05, breathDetector.threshold * 4.2)) *
-                            100,
-                        ),
-                      ).toFixed(1)}%`,
-                    }}
-                  />
-                </div>
-                <p className="mt-1 text-[10px] text-stone-500">
-                  주황선(임계값)을 넘으면 발음 시작 · 바람 세기에 따라 음량 강약이 조절됩니다.
-                </p>
-              </div>
-
-              {/* 마이크 민감도 조절 슬라이더 */}
-              <label className="mt-2.5 flex items-center justify-between gap-3">
-                <span className="font-medium text-stone-700">
-                  마이크 민감도 ({breathDetector.sensitivity}%)
-                </span>
-                <input
-                  type="range"
-                  min={1}
-                  max={100}
-                  step={1}
-                  value={breathDetector.sensitivity}
-                  onChange={(e) =>
-                    breathDetector.setSensitivity(Number(e.target.value))
-                  }
-                  className="w-36 accent-sky-600"
-                />
-              </label>
-            </div>
+            <BreathGauge
+              isActive={isMicBreathActive}
+              isBlowing={breathDetector.isBlowing}
+              breathIntensity={breathDetector.breathIntensity}
+              threshold={breathDetector.threshold}
+              sensitivity={breathDetector.sensitivity}
+              onSensitivityChange={(val) => {
+                breathDetector.setSensitivity(val);
+                const updated = { ...dansoSettings, sensitivity: val };
+                setDansoSettings(updated);
+                saveVirtualDansoSettings(studentId, updated);
+              }}
+              onToggleMic={() => void handleToggleMicBreath()}
+              error={breathDetector.error}
+            />
 
             {/* 2. 국악 율명 5음 조합 매핑 테이블 */}
             <div className="rounded-xl border border-stone-200 bg-white p-3.5">
@@ -802,6 +744,15 @@ export function VirtualInstrumentTab({
         <ScoreViewer
           inputMode="virtual"
           virtualPulse={virtualPulse}
+          playbackOrderMode={playbackOrderMode}
+          onPlaybackOrderModeChange={onPlaybackOrderModeChange}
+          breathStatus={{
+            isActive: isMicBreathActive,
+            isBlowing: breathDetector.isBlowing,
+            breathIntensity: breathDetector.breathIntensity,
+            threshold: breathDetector.threshold,
+            onToggleMic: () => void handleToggleMicBreath(),
+          }}
           onPreviewNote={handlePreviewNote}
           onPreviewCell={handlePreviewCell}
           onSongComplete={onSongComplete}

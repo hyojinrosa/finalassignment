@@ -4,11 +4,13 @@ import {
   MILESTONE_BADGES,
   type UserProgressData,
 } from '../../utils/userProgressStorage';
+import type { PlaybackOrderMode } from '../../utils/playbackSequence';
 
 interface SettingsModalProps {
   isOpen: boolean;
   progress: UserProgressData;
   onEditName: () => void;
+  onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
   onResetProgress: () => void;
   onClose: () => void;
 }
@@ -17,6 +19,7 @@ export function SettingsModal({
   isOpen,
   progress,
   onEditName,
+  onPlaybackOrderModeChange,
   onResetProgress,
   onClose,
 }: SettingsModalProps) {
@@ -115,6 +118,42 @@ export function SettingsModal({
               })}
             </ul>
           </div>
+
+          {/* 정간보 악보 재생 순서 모드 설정 */}
+          {onPlaybackOrderModeChange && (
+            <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-3.5">
+              <p className="text-xs font-extrabold text-sky-950">
+                정간보 자동 재생 순서 모드
+              </p>
+              <p className="mt-0.5 text-[11px] text-sky-800/80">
+                화면의 행·열 읽기 순서와 원본 데이터 순서를 선택할 수 있습니다.
+              </p>
+              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-xl bg-sky-100/70 p-1 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => onPlaybackOrderModeChange('visualRowMajor')}
+                  className={`rounded-lg px-2.5 py-1.5 transition-colors ${
+                    progress.playbackOrderMode === 'visualRowMajor'
+                      ? 'bg-white text-sky-950 shadow-2xs'
+                      : 'text-sky-800/70 hover:text-sky-950'
+                  }`}
+                >
+                  화면 읽기 순서 (기본)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPlaybackOrderModeChange('dataDriven')}
+                  className={`rounded-lg px-2.5 py-1.5 transition-colors ${
+                    progress.playbackOrderMode === 'dataDriven'
+                      ? 'bg-white text-sky-950 shadow-2xs'
+                      : 'text-sky-800/70 hover:text-sky-950'
+                  }`}
+                >
+                  악보 데이터 순서
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* 학습 데이터 초기화 (테스트용) */}
           <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-4">

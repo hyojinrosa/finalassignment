@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Webcam from 'react-webcam';
 import {
   Hands,
@@ -8,6 +8,7 @@ import {
   type Results,
 } from '../../utils/mediapipe';
 import { Bug, Camera, CameraOff, CircleCheck, CircleDot } from 'lucide-react';
+import { scaleVirtualHoles } from '../../constants/handSize';
 import type { HoleStates } from '../../types/danso';
 import {
   DEFAULT_THUMB_THRESHOLD,
@@ -15,21 +16,30 @@ import {
   FingeringSmoother,
   INDEX_FINGER_MCP_INDEX,
   THUMB_TIP_INDEX,
+  compute3DEuclideanDistance,
   detectCoveredHolesWithMetrics,
   matchNoteByHoles,
   mirrorLandmarks,
 } from '../../utils/fingeringDetection';
+import { VirtualDansoOverlay } from './VirtualDansoOverlay';
 
 interface RealtimeFingeringRecognizerProps {
   onCameraActiveChange?: (isActive: boolean) => void;
   onCoveredHolesChange?: (holes: HoleStates) => void;
   onHandsCountChange?: (count: number) => void;
+  /** 캘리브레이션용 정규화 손 폭(지간) 샘플 전달 */
+  onHandSpanSample?: (spanRatio: number | null) => void;
   /** true이면 카메라 위에 반투명 가상 단소 실루엣과 손가락 가이드 라인을 겹쳐 표시 (Air-Danso 모드) */
   airDansoOverlay?: boolean;
+  /** 손 크기 맞춤 지공 간격 배율 (작은 손 0.7 / 기본 1.0 / 큰 손 1.15) */
+  handSizeScale?: number;
+  /** 모바일/크롬북 성능 최적화를 위한 입력 해상도 및 분석 주기 (ms) */
+  analysisIntervalMs?: number;
+  compact?: boolean;
 }
 
-const VIDEO_WIDTH = 640;
-const VIDEO_HEIGHT = 480;
+const DEFAULT_VIDEO_WIDTH = 480;
+const DEFAULT_VIDEO_HEIGHT = 360;
 
 /**
  * react-webcam + MediaPipe Hands 기반 실시간 단소 운지 인식 컴포넌트.
@@ -40,8 +50,22 @@ export function RealtimeFingeringRecognizer({
   onCameraActiveChange,
   onCoveredHolesChange,
   onHandsCountChange,
+  onHandSpanSample,
   airDansoOverlay = false,
+  handSizeScale = 1,
+  analysisIntervalMs = 35,
+  compact = false,
 }: RealtimeFingeringRecognizerProps) {
+  const scaledVirtualHoles = useMemo(
+    () => scaleVirtualHoles(DEFAULT_VIRTUAL_HOLES, handSizeScale),
+    [handSizeScale],
+  );
+  const scaledVirtualHolesRef = useRef(scaledVirtualHoles);
+  const displayVirtualHolesRef = useRef(
+    scaledVirtualHoles.map((hole) => ({ ...hole })),
+  );
+  scaledVirtualHolesRef.current = scaledVirtualHoles;
+
   const webcamRef = useRef<Webcam | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const handsRef = useRef<Hands | null>(null);
@@ -77,12 +101,22 @@ export function RealtimeFingeringRecognizer({
   const drawVirtualHolesOnCanvas = useCallback(
     (ctx: CanvasRenderingContext2D, holesState: HoleStates, scale: number) => {
       const { width, height } = ctx.canvas;
+      const targetHoles = scaledVirtualHolesRef.current;
+      const displayHoles = displayVirtualHolesRef.current;
 
-      for (const hole of DEFAULT_VIRTUAL_HOLES) {
-        const cx = hole.x * width;
-        const cy = hole.y * height;
-        const r = hole.radius * height * scale;
-        const isClosed = holesState[hole.index];
+      for (let i = 0; i < targetHoles.length; i++) {
+        const target = targetHoles[i];
+        const current = displayHoles[i] ?? { ...target };
+        // 손 크기 변경 시 캔버스 가상 지공 원도 부드럽게 미끄러지듯 보간
+        current.x += (target.x - current.x) * 0.28;
+        current.y += (target.y - current.y) * 0.28;
+        current.radius += (target.radius - current.radius) * 0.28;
+        displayHoles[i] = current;
+
+        const cx = current.x * width;
+        const cy = current.y * height;
+        const r = current.radius * height * scale;
+        const isClosed = holesState[target.index];
 
         ctx.save();
         // 바깥쪽 반투명 광채
@@ -109,7 +143,7 @@ export function RealtimeFingeringRecognizer({
         ctx.font = 'bold 12px sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(hole.shortLabel, cx, cy);
+        ctx.fillText(target.shortLabel, cx, cy);
         ctx.restore();
       }
     },
@@ -144,7 +178,7 @@ export function RealtimeFingeringRecognizer({
 
       // 1공(3D 엄지 4↔5 거리 + 허공 운지 시 가상 1공) + 2~5공(2D 터치) 원시 판정
       const metrics = detectCoveredHolesWithMetrics(mirroredHands, {
-        holes: DEFAULT_VIRTUAL_HOLES,
+        holes: scaledVirtualHolesRef.current,
         aspectRatio: canvas.width / canvas.height,
         radiusScale: radiusScaleRef.current,
         thumbThreshold: thumbThresholdRef.current,
@@ -187,6 +221,26 @@ export function RealtimeFingeringRecognizer({
 
       setDetectedHandsCount(mirroredHands.length);
       setThumbDistance3D(metrics.thumbDistance3D);
+
+      if (onHandSpanSample) {
+        const hand0 = mirroredHands[0];
+        if (hand0 && hand0[8] && hand0[20] && hand0[0] && hand0[12]) {
+          const fingerWidth = compute3DEuclideanDistance(
+            hand0[8],
+            hand0[20],
+            canvas.width / canvas.height,
+          );
+          const palmHeight = compute3DEuclideanDistance(
+            hand0[0],
+            hand0[12],
+            canvas.width / canvas.height,
+          );
+          onHandSpanSample((fingerWidth + palmHeight) * 0.5);
+        } else {
+          onHandSpanSample(null);
+        }
+      }
+
       setCoveredHoles((prev) => {
         const changed = prev.some((val, idx) => val !== nextCovered[idx]);
         return changed ? nextCovered : prev;
@@ -203,7 +257,7 @@ export function RealtimeFingeringRecognizer({
       void hands.close();
       handsRef.current = null;
     };
-  }, [drawVirtualHolesOnCanvas]);
+  }, [drawVirtualHolesOnCanvas, onHandSpanSample]);
 
   // 상위 컴포넌트에 지공 상태 및 카메라 활성 상태 전달
   useEffect(() => {
@@ -238,20 +292,24 @@ export function RealtimeFingeringRecognizer({
     }
 
     let cancelled = false;
+    let lastAnalyzedAt = 0;
 
     const processFrame = async () => {
       if (cancelled) return;
 
       const video = webcamRef.current?.video;
       const hands = handsRef.current;
+      const now = performance.now();
 
       if (
         video &&
         hands &&
         video.readyState >= 2 &&
-        !isSendingRef.current
+        !isSendingRef.current &&
+        now - lastAnalyzedAt >= analysisIntervalMs
       ) {
         isSendingRef.current = true;
+        lastAnalyzedAt = now;
         try {
           await hands.send({ image: video });
         } finally {
@@ -275,7 +333,7 @@ export function RealtimeFingeringRecognizer({
         rafRef.current = null;
       }
     };
-  }, [isCameraOn]);
+  }, [isCameraOn, analysisIntervalMs]);
 
   const detectedNote = matchNoteByHoles(coveredHoles);
 
@@ -341,8 +399,8 @@ export function RealtimeFingeringRecognizer({
             mirrored
             screenshotFormat="image/jpeg"
             videoConstraints={{
-              width: VIDEO_WIDTH,
-              height: VIDEO_HEIGHT,
+              width: DEFAULT_VIDEO_WIDTH,
+              height: DEFAULT_VIDEO_HEIGHT,
               facingMode: 'user',
             }}
             onUserMediaError={(err) => {
@@ -359,61 +417,18 @@ export function RealtimeFingeringRecognizer({
 
         <canvas
           ref={canvasRef}
-          width={VIDEO_WIDTH}
-          height={VIDEO_HEIGHT}
+          width={DEFAULT_VIDEO_WIDTH}
+          height={DEFAULT_VIDEO_HEIGHT}
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
 
         {/* 중앙 단소 가이드: Air-Danso 모드에서는 반투명 3D 대나무 단소 + 손가락 가이드 라인 오버레이 */}
         {airDansoOverlay ? (
-          <div className="pointer-events-none absolute inset-0 z-10">
-            {/* 반투명 가상 대나무 단소 몸체 */}
-            <div
-              className="absolute inset-y-[12%] left-1/2 w-14 -translate-x-1/2 rounded-t-xl rounded-b-3xl border-2 border-amber-300/65 shadow-[0_0_24px_rgba(251,191,36,0.25)] backdrop-blur-[1px]"
-              style={{
-                background:
-                  'linear-gradient(90deg, rgba(139,94,27,0.34) 0%, rgba(241,218,154,0.42) 48%, rgba(109,71,16,0.34) 100%)',
-              }}
-            >
-              {/* 반투명 U자 취구 */}
-              <div className="mx-auto -mt-0.5 h-4 w-7 rounded-b-full border-x-2 border-b-2 border-amber-200/80 bg-stone-950/45" />
-              {/* 반투명 대나무 마디선 */}
-              {[22, 54, 86].map((mTop) => (
-                <div
-                  key={mTop}
-                  style={{ top: `${mTop}%` }}
-                  className="absolute -inset-x-[2px] h-1.5 -translate-y-1/2 rounded-full border-y border-amber-200/50 bg-amber-300/25"
-                />
-              ))}
-            </div>
-
-            {/* 손가락 가이드 수평 점선 (제1공~제5공 위치 안내) */}
-            {DEFAULT_VIRTUAL_HOLES.map((hole) => {
-              const isClosed = coveredHoles[hole.index];
-              return (
-                <div
-                  key={`guide-${hole.index}`}
-                  style={{ top: `${hole.y * 100}%` }}
-                  className="absolute inset-x-0 flex -translate-y-1/2 items-center"
-                >
-                  <div
-                    className={`h-[1px] flex-1 border-t border-dashed ${
-                      isClosed ? 'border-emerald-400/75' : 'border-amber-200/40'
-                    }`}
-                  />
-                  <span
-                    className={`mr-3 rounded-full px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs ${
-                      isClosed
-                        ? 'bg-emerald-500/85 text-white'
-                        : 'bg-stone-950/55 text-amber-100'
-                    }`}
-                  >
-                    {hole.label}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+          <VirtualDansoOverlay
+            virtualHoles={scaledVirtualHoles}
+            coveredHoles={coveredHoles}
+            handSizeScale={handSizeScale}
+          />
         ) : (
           isCameraOn && (
             <div className="pointer-events-none absolute inset-y-[16%] left-1/2 w-10 -translate-x-1/2 rounded-full border border-amber-300/40 bg-amber-100/10" />
@@ -545,32 +560,34 @@ export function RealtimeFingeringRecognizer({
         )}
       </div>
 
-      {/* 5지공 실시간 상태 아이콘 바 (빨강 = 열림 / 초록 = 막힘) */}
-      <div className="mt-4 grid grid-cols-5 gap-2">
-        {DEFAULT_VIRTUAL_HOLES.map((hole) => {
-          const isClosed = coveredHoles[hole.index];
-          return (
-            <div
-              key={hole.index}
-              className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-all duration-150 ${
-                isClosed
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-xs'
-                  : 'border-red-300 bg-red-50 text-red-700'
-              }`}
-            >
-              {isClosed ? (
-                <CircleCheck className="h-5 w-5 text-emerald-600" />
-              ) : (
-                <CircleDot className="h-5 w-5 text-red-500" />
-              )}
-              <span className="mt-1 text-xs font-bold">{hole.shortLabel}</span>
-              <span className="text-[11px] font-medium">
-                {isClosed ? '막힘' : '열림'}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      {/* 5지공 실시간 상태 아이콘 바 (compact 모드에서는 상위 패널에 위임) */}
+      {!compact && (
+        <div className="mt-4 grid grid-cols-5 gap-2">
+          {DEFAULT_VIRTUAL_HOLES.map((hole) => {
+            const isClosed = coveredHoles[hole.index];
+            return (
+              <div
+                key={hole.index}
+                className={`flex flex-col items-center justify-center rounded-xl border px-2 py-2.5 text-center transition-all duration-150 ${
+                  isClosed
+                    ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-xs'
+                    : 'border-red-300 bg-red-50 text-red-700'
+                }`}
+              >
+                {isClosed ? (
+                  <CircleCheck className="h-5 w-5 text-emerald-600" />
+                ) : (
+                  <CircleDot className="h-5 w-5 text-red-500" />
+                )}
+                <span className="mt-1 text-xs font-bold">{hole.shortLabel}</span>
+                <span className="text-[11px] font-medium">
+                  {isClosed ? '막힘' : '열림'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* 감지된 운지 율명 & 엄지/지공 임계값 개별 조절 */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-stone-50 px-3.5 py-2.5 text-xs text-stone-600">

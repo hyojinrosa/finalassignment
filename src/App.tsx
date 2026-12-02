@@ -11,6 +11,7 @@ import { PracticeTab } from './components/tabs/PracticeTab';
 import { RhythmGameTab } from './components/tabs/RhythmGameTab';
 import { SongPracticeTab } from './components/tabs/SongPracticeTab';
 import { VirtualInstrumentTab } from './components/tabs/VirtualInstrumentTab';
+import type { HandSizeOption } from './constants/handSize';
 import { useAudioPitch } from './hooks/useAudioPitch';
 import {
   clearUserProgress,
@@ -19,9 +20,12 @@ import {
   recordLearningStoryComplete,
   recordRhythmGameResult,
   recordSongPracticed,
+  saveHandSizePreference,
+  savePlaybackOrderMode,
   saveUserName,
   type UserProgressData,
 } from './utils/userProgressStorage';
+import type { PlaybackOrderMode } from './utils/playbackSequence';
 
 export function App() {
   const location = useLocation();
@@ -59,6 +63,17 @@ export function App() {
     setProgress((prev) => saveUserName(prev, name));
     setIsEditingName(false);
   }, []);
+
+  const handleHandSizeChange = useCallback((handSize: HandSizeOption) => {
+    setProgress((prev) => saveHandSizePreference(prev, handSize));
+  }, []);
+
+  const handlePlaybackOrderModeChange = useCallback(
+    (mode: PlaybackOrderMode) => {
+      setProgress((prev) => savePlaybackOrderMode(prev, mode));
+    },
+    [],
+  );
 
   const handleSongComplete = useCallback((songTitle: string) => {
     setProgress((prev) => recordSongPracticed(prev, songTitle));
@@ -134,7 +149,14 @@ export function App() {
           <Route
             path="/virtual"
             element={
-              <VirtualInstrumentTab onSongComplete={handleSongComplete} />
+              <VirtualInstrumentTab
+                studentId={progress.userName}
+                handSize={progress.handSize}
+                playbackOrderMode={progress.playbackOrderMode}
+                onPlaybackOrderModeChange={handlePlaybackOrderModeChange}
+                onHandSizeChange={handleHandSizeChange}
+                onSongComplete={handleSongComplete}
+              />
             }
           />
           <Route
@@ -142,6 +164,11 @@ export function App() {
             element={
               <SongPracticeTab
                 audioPitch={audioPitch}
+                studentId={progress.userName}
+                handSize={progress.handSize}
+                playbackOrderMode={progress.playbackOrderMode}
+                onPlaybackOrderModeChange={handlePlaybackOrderModeChange}
+                onHandSizeChange={handleHandSizeChange}
                 onSongComplete={handleSongComplete}
               />
             }
@@ -161,6 +188,7 @@ export function App() {
         isOpen={isSettingsOpen}
         progress={progress}
         onEditName={() => setIsEditingName(true)}
+        onPlaybackOrderModeChange={handlePlaybackOrderModeChange}
         onResetProgress={handleResetProgress}
         onClose={() => setIsSettingsOpen(false)}
       />

@@ -49,9 +49,40 @@ export function getHandSizeScale(option: HandSizeOption): number {
   return getHandSizeConfig(option).scale;
 }
 
+export function handSizeFromScale(scale: number): HandSizeOption {
+  if (scale <= 0.85) return 'small';
+  if (scale >= 1.08) return 'large';
+  return 'default';
+}
+
 /**
- * 기준 중심값(anchor)을 기준으로 좌표를 scale 배율로 확대/축소하고 [min, max] 범위로 안전하게 제한합니다.
+ * Hitbox radius = min(availableSpacing * 0.45, baseHoleRadius * 1.2)
+ * 인접 지공 간 최소 간격의 45% 이하로 판정 반경을 제한해 Hitbox 겹침을 방지합니다.
  */
+export function computeSyncedHitboxRadius(
+  availableSpacing: number,
+  baseHoleRadius: number,
+): number {
+  return Number(
+    Math.min(availableSpacing * 0.45, baseHoleRadius * 1.2).toFixed(4),
+  );
+}
+
+/**
+ * 정렬된 좌표 배열에서 각 항목과 가장 가까운 이웃 사이의 최소 거리를 계산합니다.
+ */
+function computeAvailableSpacings(sortedCoords: number[]): number[] {
+  return sortedCoords.map((coord, idx) => {
+    const prevGap =
+      idx > 0 ? Math.abs(coord - sortedCoords[idx - 1]) : Number.POSITIVE_INFINITY;
+    const nextGap =
+      idx < sortedCoords.length - 1
+        ? Math.abs(sortedCoords[idx + 1] - coord)
+        : Number.POSITIVE_INFINITY;
+    return Math.min(prevGap, nextGap);
+  });
+}
+
 function scaleAroundAnchor(
   value: number,
   anchor: number,
@@ -64,49 +95,105 @@ function scaleAroundAnchor(
 }
 
 /**
- * 가상 단소 그래픽/터치 Hitbox용 지공 위치(%)를 손 크기 스케일에 맞춰 재계산합니다.
- * 제3공(중앙 구멍)을 축으로 간격을 0.7x / 1.0x / 1.15x 비율로 조절합니다.
+ * 가상 단소 그래픽/터치 Hitbox용 지공 위치(단소 전체 길이 대비 %)를 손 크기 스케일에 맞춰 재계산합니다.
  */
 export function scaleHolePositions(
   basePositions: readonly DansoHolePosition[],
   scale: number,
 ): DansoHolePosition[] {
-  if (Math.abs(scale - 1) < 0.001 || basePositions.length === 0) {
-    return [...basePositions];
-  }
+  if (basePositions.length === 0) return [];
   const anchorHole =
     basePositions[Math.floor(basePositions.length / 2)] ?? basePositions[0];
   const anchorTop = anchorHole.topPercent;
 
-  return basePositions.map((hole) => ({
+  const scaled = basePositions.map((hole) => ({
     ...hole,
-    topPercent: scaleAroundAnchor(hole.topPercent, anchorTop, scale, 18, 88),
+    topPercent:
+      Math.abs(scale - 1) < 0.001
+        ? hole.topPercent
+        : scaleAroundAnchor(hole.topPercent, anchorTop, scale, 18, 88),
+  }));
+
+  const spacings = computeAvailableSpacings(scaled.map((h) => h.topPercent));
+  const baseRadiusPercent = 3.2;
+
+  return scaled.map((hole, idx) => ({
+    ...hole,
+    hitboxRadiusPercent: computeSyncedHitboxRadius(
+      spacings[idx] ?? 8,
+      baseRadiusPercent,
+    ),
   }));
 }
 
 /**
- * MediaPipe Hands 카메라 허공 운지 판정용 가상 지공 좌표와 반경을 손 크기 스케일에 맞춰 동기화합니다.
+ * MediaPipe Hands 카메라 허공 운지 판정용 가상 지공 좌표와 Hitbox 반경을 동기화합니다.
+ * Hitbox radius = min(availableSpacing * 0.45, baseHoleRadius * 1.2)
  */
 export function scaleVirtualHoles(
   baseHoles: readonly VirtualHoleZone[],
   scale: number,
 ): VirtualHoleZone[] {
-  if (Math.abs(scale - 1) < 0.001 || baseHoles.length === 0) {
-    return [...baseHoles];
-  }
+  if (baseHoles.length === 0) return [];
   const anchorHole =
     baseHoles[Math.floor(baseHoles.length / 2)] ?? baseHoles[0];
   const anchorY = anchorHole.y;
-  // 지공이 촘촘해질 때 인접 판정 원이 과하게 겹치지 않도록 반경도 완만히 보정
-  const radiusFactor = Math.min(1.08, Math.max(0.84, scale));
 
-  return baseHoles.map((hole) => ({
+  const positioned = baseHoles.map((hole) => ({
     ...hole,
     x:
-      hole.index === 0
+      hole.index === 0 && Math.abs(scale - 1) >= 0.001
         ? scaleAroundAnchor(hole.x, 0.5, scale, 0.34, 0.48)
         : hole.x,
-    y: scaleAroundAnchor(hole.y, anchorY, scale, 0.16, 0.84),
-    radius: Number((hole.radius * radiusFactor).toFixed(4)),
+    y:
+      Math.abs(scale - 1) < 0.001
+        ? hole.y
+        : scaleAroundAnchor(hole.y, anchorY, scale, 0.16, 0.84),
   }));
+
+  // 2D 유클리드 최소 인접 간격 계산 (제1공 x 오프셋 반영)
+  return positioned.map((hole, idx) => {
+    let minSpacing = Number.POSITIVE_INFINITY;
+    for (let j = 0; j < positioned.length; j += 1) {
+      if (j === idx) continue;
+      const other = positioned[j];
+      const dist = Math.hypot(
+        (hole.x - other.x) * (4 / 3),
+        hole.y - other.y,
+      );
+      if (dist < minSpacing) minSpacing = dist;
+    }
+    return {
+      ...hole,
+      radius: computeSyncedHitboxRadius(minSpacing, hole.radius),
+    };
+  });
+}
+
+/**
+ * 캘리브레이션에서 측정된 손가락 벌림(정규화 지간 비율 또는 터치 px 비율)으로
+ * 학생에게 권장할 손 크기 옵션을 산출합니다.
+ */
+export function recommendHandSizeFromSpan(
+  normalizedFingerSpan: number,
+): { option: HandSizeOption; scale: number; reason: string } {
+  if (normalizedFingerSpan < 0.24) {
+    return {
+      option: 'small',
+      scale: 0.7,
+      reason: '손가락 간 폭이 아담해 0.7배(작은 손) 간격이 가장 편안합니다.',
+    };
+  }
+  if (normalizedFingerSpan > 0.35) {
+    return {
+      option: 'large',
+      scale: 1.15,
+      reason: '손가락 간 폭이 넓어 1.15배(큰 손) 간격을 권장합니다.',
+    };
+  }
+  return {
+    option: 'default',
+    scale: 1.0,
+    reason: '표준 손 크기 범위로 1.0배(기본) 간격이 잘 맞습니다.',
+  };
 }

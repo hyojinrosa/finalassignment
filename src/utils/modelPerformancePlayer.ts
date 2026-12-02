@@ -1,22 +1,26 @@
 import * as Tone from 'tone';
 import { getDansoFrequencyHz } from '../constants/dansoNotes';
-import {
-  getCellTokens,
-  type DansoScore,
-} from '../constants/dansoScores';
+import type { DansoScore } from '../constants/dansoScores';
 import type { DansoScoreYulmyeong } from '../types/danso';
+import {
+  computePlaybackSequence,
+  type PlaybackSequenceStep,
+} from './playbackSequence';
 
-interface ModelAudioNoteEvent {
+export interface ModelAudioNoteEvent {
   time: Tone.Unit.Time;
   startBeat: number;
   durationBeats: number;
   frequencyHz: number;
   yulmyeong: DansoScoreYulmyeong;
+  seqIndex: number;
+  cellIndex: number;
 }
 
-interface ModelVisualTickEvent {
+export interface ModelVisualTickEvent {
   time: Tone.Unit.Time;
   startBeat: number;
+  seqIndex: number;
   cellIndex: number;
   startToken: number;
   endToken: number;
@@ -25,10 +29,13 @@ interface ModelVisualTickEvent {
 export interface ModelPerformanceStartOptions {
   score: DansoScore;
   bpm: number;
+  /** computePlaybackSequence()로 산출된 재생 순서 시퀀스 (미지정 시 dataDriven 폴백) */
+  sequence?: PlaybackSequenceStep[];
   onHighlightStep: (
     cellIndex: number,
     startToken: number,
     endToken: number,
+    seqIndex: number,
   ) => void;
   onComplete: () => void;
 }
@@ -36,16 +43,13 @@ export interface ModelPerformanceStartOptions {
 /**
  * 전체 악보를 하나의 Tone.Transport + Tone.Part 타임라인으로 스케줄링하는
  * 모범 연주 전용 시퀀서 엔진.
- * - 가상 단소(ToneDansoEngine)와 별도 신스 체인을 사용해 모범 연주 중 학생 합주 가능
- * - 분할 정간(N등분), 쉼표(△), 앞 칸/칸 내 붙임표(-) 길이 연장(Sustain) 모두 지원
+ * - computePlaybackSequence() 결과(시각적 행 우선 또는 데이터 순)를 그대로 순회
+ * - PolySynth 기반으로 동시음(화음), 분할음(N등분), 붙임표(Cross-cell Tie Sustain), 쉼표(△) 모두 지원
+ * - 재생 중 레이아웃 변경(resize/zoom) 시 남은 시퀀스만 즉시 재스케줄링
  */
 export class ModelPerformancePlayer {
-  private sineOsc: Tone.Oscillator | null = null;
-  private triOsc: Tone.Oscillator | null = null;
-  private sineGain: Tone.Gain | null = null;
-  private triGain: Tone.Gain | null = null;
+  private synth: Tone.PolySynth<Tone.Synth> | null = null;
   private filter: Tone.Filter | null = null;
-  private env: Tone.AmplitudeEnvelope | null = null;
 
   private audioPart: Tone.Part<ModelAudioNoteEvent> | null = null;
   private visualPart: Tone.Part<ModelVisualTickEvent> | null = null;
@@ -53,7 +57,7 @@ export class ModelPerformancePlayer {
   private initPromise: Promise<void> | null = null;
 
   private async ensureVoice(): Promise<void> {
-    if (this.env) return;
+    if (this.synth) return;
     if (this.initPromise) return this.initPromise;
 
     this.initPromise = (async () => {
@@ -65,37 +69,31 @@ export class ModelPerformancePlayer {
         Q: 0.8,
       });
 
-      this.env = new Tone.AmplitudeEnvelope({
-        attack: 0.04,
-        decay: 0.08,
-        sustain: 0.82,
-        release: 0.14,
+      this.synth = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'sine' },
+        envelope: {
+          attack: 0.04,
+          decay: 0.08,
+          sustain: 0.84,
+          release: 0.14,
+        },
       });
-
-      this.sineOsc = new Tone.Oscillator({ type: 'sine', frequency: 415.3 });
-      this.sineGain = new Tone.Gain(0.45);
-
-      this.triOsc = new Tone.Oscillator({ type: 'triangle', frequency: 415.3 });
-      this.triGain = new Tone.Gain(0.15);
-
-      this.sineOsc.connect(this.sineGain);
-      this.triOsc.connect(this.triGain);
-      this.sineGain.connect(this.filter);
-      this.triGain.connect(this.filter);
-      this.filter.chain(this.env, Tone.getDestination());
-
-      this.sineOsc.start();
-      this.triOsc.start();
+      this.synth.maxPolyphony = 6;
+      this.synth.volume.value = -5;
+      this.synth.chain(this.filter, Tone.getDestination());
     })();
 
     return this.initPromise;
   }
 
   /**
-   * 악보 셀들을 순회하며 오디오 이벤트(붙임표 Sustain 연장)와
-   * 시각적 하이라이트 이벤트(Tone.Draw.schedule용)를 생성합니다.
+   * PlaybackSequenceStep[] 배열을 순회하며 오디오 이벤트(동시음·붙임표 Sustain 연장 포함)와
+   * 시각적 하이라이트 이벤트를 생성합니다.
    */
-  private buildTimeline(score: DansoScore, ppq: number): {
+  static buildTimelineFromSequence(
+    sequence: readonly PlaybackSequenceStep[],
+    ppq = 192,
+  ): {
     audioEvents: ModelAudioNoteEvent[];
     visualEvents: ModelVisualTickEvent[];
     totalBeats: number;
@@ -104,64 +102,127 @@ export class ModelPerformancePlayer {
     const visualEvents: ModelVisualTickEvent[] = [];
 
     let cursorBeats = 0;
+    let lastActivePitchEvents: ModelAudioNoteEvent[] = [];
     let lastNoteStartToken = 0;
-    let lastNoteCellIdx = -1;
+    let lastNoteSeqIdx = -1;
 
-    score.cells.forEach((cell, cellIndex) => {
-      const tokens = getCellTokens(cell);
-      const cellBeats = cell.duration || 1;
-      const slotBeats = cellBeats / tokens.length;
+    sequence.forEach((step, stepIdx) => {
+      const notes = step.notes;
+      const cellBeats = step.cell.duration > 0 ? step.cell.duration : 1;
+      const hasSimultaneous = notes.some((n) => n.simultaneous);
 
-      tokens.forEach((token, tokenIndex) => {
+      if (hasSimultaneous) {
         const tickTime = `${Math.round(cursorBeats * ppq)}i`;
+        const validNotes = notes.filter((n) => !n.isRest && n.pitch !== null);
+        const createdForCell: ModelAudioNoteEvent[] = [];
 
-        if (token === '△') {
-          // 쉼표: 소리 없이 시간만 흘려보냄
-          lastNoteCellIdx = -1;
+        if (validNotes.length === 0) {
+          lastActivePitchEvents = [];
+          lastNoteSeqIdx = -1;
+        } else {
+          for (const n of validNotes) {
+            if (n.tie && lastActivePitchEvents.length > 0) {
+              for (const prev of lastActivePitchEvents) {
+                prev.durationBeats += cellBeats;
+              }
+            } else if (n.pitch) {
+              const ev: ModelAudioNoteEvent = {
+                time: tickTime,
+                startBeat: cursorBeats,
+                durationBeats: n.durationUnits > 0 ? n.durationUnits : cellBeats,
+                frequencyHz: getDansoFrequencyHz(n.pitch),
+                yulmyeong: n.pitch,
+                seqIndex: stepIdx,
+                cellIndex: step.cellIndex,
+              };
+              audioEvents.push(ev);
+              createdForCell.push(ev);
+            }
+          }
+          if (createdForCell.length > 0) {
+            lastActivePitchEvents = createdForCell;
+            lastNoteSeqIdx = stepIdx;
+            lastNoteStartToken = 0;
+          }
+        }
+
+        visualEvents.push({
+          time: tickTime,
+          startBeat: cursorBeats,
+          seqIndex: stepIdx,
+          cellIndex: step.cellIndex,
+          startToken: 0,
+          endToken: Math.max(0, notes.length - 1),
+        });
+        cursorBeats += cellBeats;
+        return;
+      }
+
+      // 순차 분할음 / 단일음 / 붙임표 / 쉼표 처리
+      let innerCursor = cursorBeats;
+      for (let i = 0; i < notes.length; i += 1) {
+        const note = notes[i];
+        const slotBeats =
+          note.durationUnits > 0 ? note.durationUnits : cellBeats / Math.max(1, notes.length);
+        const tickTime = `${Math.round(innerCursor * ppq)}i`;
+
+        if (note.isRest || (!note.tie && !note.pitch)) {
+          lastActivePitchEvents = [];
+          lastNoteSeqIdx = -1;
           visualEvents.push({
             time: tickTime,
-            startBeat: cursorBeats,
-            cellIndex,
-            startToken: tokenIndex,
-            endToken: tokenIndex,
+            startBeat: innerCursor,
+            seqIndex: stepIdx,
+            cellIndex: step.cellIndex,
+            startToken: note.startTokenIndex,
+            endToken: note.endTokenIndex,
           });
-        } else if (token === '-') {
-          // 붙임표: 직전 음의 길이를 연장 (Sustain)
-          const lastAudio = audioEvents[audioEvents.length - 1];
-          if (lastAudio && lastNoteCellIdx !== -1) {
-            lastAudio.durationBeats += slotBeats;
+        } else if (note.tie) {
+          // 붙임표(tie): 재발음하지 않고 직전 음의 지속(sustain) 길이를 연장
+          if (lastActivePitchEvents.length > 0 && lastNoteSeqIdx !== -1) {
+            for (const prev of lastActivePitchEvents) {
+              prev.durationBeats += slotBeats;
+            }
           }
           const highlightStart =
-            lastNoteCellIdx === cellIndex ? lastNoteStartToken : tokenIndex;
+            lastNoteSeqIdx === stepIdx ? lastNoteStartToken : note.startTokenIndex;
           visualEvents.push({
             time: tickTime,
-            startBeat: cursorBeats,
-            cellIndex,
+            startBeat: innerCursor,
+            seqIndex: stepIdx,
+            cellIndex: step.cellIndex,
             startToken: highlightStart,
-            endToken: tokenIndex,
+            endToken: note.endTokenIndex,
           });
-        } else {
-          // 연주 율명 (평취 또는 청성)
-          audioEvents.push({
+        } else if (note.pitch) {
+          const ev: ModelAudioNoteEvent = {
             time: tickTime,
-            startBeat: cursorBeats,
+            startBeat: innerCursor,
             durationBeats: slotBeats,
-            frequencyHz: getDansoFrequencyHz(token),
-            yulmyeong: token,
-          });
-          lastNoteCellIdx = cellIndex;
-          lastNoteStartToken = tokenIndex;
+            frequencyHz: getDansoFrequencyHz(note.pitch),
+            yulmyeong: note.pitch,
+            seqIndex: stepIdx,
+            cellIndex: step.cellIndex,
+          };
+          audioEvents.push(ev);
+          lastActivePitchEvents = [ev];
+          lastNoteSeqIdx = stepIdx;
+          lastNoteStartToken = note.startTokenIndex;
+
           visualEvents.push({
             time: tickTime,
-            startBeat: cursorBeats,
-            cellIndex,
-            startToken: tokenIndex,
-            endToken: tokenIndex,
+            startBeat: innerCursor,
+            seqIndex: stepIdx,
+            cellIndex: step.cellIndex,
+            startToken: note.startTokenIndex,
+            endToken: note.endTokenIndex,
           });
         }
 
-        cursorBeats += slotBeats;
-      });
+        innerCursor += slotBeats;
+      }
+
+      cursorBeats += cellBeats;
     });
 
     return { audioEvents, visualEvents, totalBeats: cursorBeats };
@@ -171,8 +232,75 @@ export class ModelPerformancePlayer {
     Tone.getTransport().bpm.rampTo(bpm, 0.05);
   }
 
+  private clearScheduledParts(): void {
+    const transport = Tone.getTransport();
+
+    if (this.endEventId !== null) {
+      transport.clear(this.endEventId);
+      this.endEventId = null;
+    }
+    if (this.audioPart) {
+      this.audioPart.stop();
+      this.audioPart.dispose();
+      this.audioPart = null;
+    }
+    if (this.visualPart) {
+      this.visualPart.stop();
+      this.visualPart.dispose();
+      this.visualPart = null;
+    }
+  }
+
+  private scheduleTimeline(
+    sequence: readonly PlaybackSequenceStep[],
+    bpm: number,
+    onHighlightStep: ModelPerformanceStartOptions['onHighlightStep'],
+    onComplete: ModelPerformanceStartOptions['onComplete'],
+  ): void {
+    const transport = Tone.getTransport();
+    const ppq = transport.PPQ || 192;
+    const { audioEvents, visualEvents, totalBeats } =
+      ModelPerformancePlayer.buildTimelineFromSequence(sequence, ppq);
+
+    this.audioPart = new Tone.Part<ModelAudioNoteEvent>(
+      (time, ev) => {
+        if (!this.synth) return;
+        const currentBpm = transport.bpm.value || bpm;
+        const secPerBeat = 60 / currentBpm;
+        const durSec = Math.max(0.08, ev.durationBeats * secPerBeat * 0.94);
+        this.synth.triggerAttackRelease(ev.frequencyHz, durSec, time);
+      },
+      audioEvents,
+    );
+    this.audioPart.start(0);
+
+    this.visualPart = new Tone.Part<ModelVisualTickEvent>(
+      (time, ev) => {
+        Tone.Draw.schedule(() => {
+          onHighlightStep(ev.cellIndex, ev.startToken, ev.endToken, ev.seqIndex);
+        }, time);
+      },
+      visualEvents,
+    );
+    this.visualPart.start(0);
+
+    this.endEventId = transport.scheduleOnce((time) => {
+      Tone.Draw.schedule(() => {
+        this.stop();
+        onComplete();
+      }, time);
+    }, `${Math.round((totalBeats + 0.25) * ppq)}i`);
+  }
+
   async start(options: ModelPerformanceStartOptions): Promise<void> {
-    const { score, bpm, onHighlightStep, onComplete } = options;
+    const { score, bpm, sequence, onHighlightStep, onComplete } = options;
+    const effectiveSequence =
+      sequence && sequence.length > 0
+        ? sequence
+        : computePlaybackSequence(null, score.cells, {
+            mode: 'dataDriven',
+            bpm,
+          }).sequence;
 
     await this.ensureVoice();
     this.stop();
@@ -182,94 +310,68 @@ export class ModelPerformancePlayer {
     transport.seconds = 0;
     transport.bpm.value = bpm;
 
-    const ppq = transport.PPQ || 192;
-    const { audioEvents, visualEvents, totalBeats } = this.buildTimeline(
-      score,
-      ppq,
+    this.scheduleTimeline(effectiveSequence, bpm, onHighlightStep, onComplete);
+    transport.start();
+  }
+
+  /**
+   * 재생 중 레이아웃 크기 변경(zoom/resize) 시 남은 시퀀스(fromSeqIndex 이후)만
+   * 새로운 정렬로 즉시 재스케줄링합니다.
+   */
+  rescheduleFromStep(
+    fromSeqIndex: number,
+    nextSequence: readonly PlaybackSequenceStep[],
+    bpm: number,
+    onHighlightStep: ModelPerformanceStartOptions['onHighlightStep'],
+    onComplete: ModelPerformanceStartOptions['onComplete'],
+  ): void {
+    const remaining = nextSequence.slice(Math.max(0, fromSeqIndex));
+    if (remaining.length === 0) {
+      this.stop();
+      onComplete();
+      return;
+    }
+
+    const transport = Tone.getTransport();
+    this.clearScheduledParts();
+    transport.stop();
+    transport.cancel(0);
+    transport.seconds = 0;
+    transport.bpm.value = bpm;
+
+    const reindexed = remaining.map((step, offset) => ({
+      ...step,
+      seqIndex: fromSeqIndex + offset,
+    }));
+    this.scheduleTimeline(
+      reindexed,
+      bpm,
+      (cellIdx, startTok, endTok, localSeqIdx) =>
+        onHighlightStep(cellIdx, startTok, endTok, fromSeqIndex + localSeqIdx),
+      onComplete,
     );
-
-    // 1) 오디오 Tone.Part 스케줄링 (ticks 단위로 실시간 BPM 변경에도 동기 유지)
-    this.audioPart = new Tone.Part<ModelAudioNoteEvent>(
-      (time, ev) => {
-        if (!this.env || !this.sineOsc || !this.triOsc) return;
-        const currentBpm = transport.bpm.value || bpm;
-        const secPerBeat = 60 / currentBpm;
-        const durSec = Math.max(0.08, ev.durationBeats * secPerBeat * 0.92);
-
-        this.sineOsc.frequency.setValueAtTime(ev.frequencyHz, time);
-        this.triOsc.frequency.setValueAtTime(ev.frequencyHz, time);
-        this.env.triggerAttackRelease(durSec, time);
-      },
-      audioEvents,
-    );
-    this.audioPart.start(0);
-
-    // 2) 시각적 하이라이트 Tone.Part + Tone.Draw.schedule 동기화
-    this.visualPart = new Tone.Part<ModelVisualTickEvent>(
-      (time, ev) => {
-        Tone.Draw.schedule(() => {
-          onHighlightStep(ev.cellIndex, ev.startToken, ev.endToken);
-        }, time);
-      },
-      visualEvents,
-    );
-    this.visualPart.start(0);
-
-    // 3) 악보 끝 도달 시 상태 초기화 & 정지
-    this.endEventId = transport.scheduleOnce((time) => {
-      Tone.Draw.schedule(() => {
-        this.stop();
-        onComplete();
-      }, time);
-    }, `${Math.round((totalBeats + 0.25) * ppq)}i`);
-
     transport.start();
   }
 
   stop(): void {
     const transport = Tone.getTransport();
-
-    if (this.endEventId !== null) {
-      transport.clear(this.endEventId);
-      this.endEventId = null;
-    }
-
-    if (this.audioPart) {
-      this.audioPart.stop();
-      this.audioPart.dispose();
-      this.audioPart = null;
-    }
-
-    if (this.visualPart) {
-      this.visualPart.stop();
-      this.visualPart.dispose();
-      this.visualPart = null;
-    }
-
+    this.clearScheduledParts();
     transport.stop();
     transport.cancel(0);
     transport.seconds = 0;
 
-    if (this.env) {
-      this.env.cancel(Tone.now());
-      this.env.triggerRelease(Tone.now());
+    if (this.synth) {
+      this.synth.releaseAll(Tone.now());
     }
   }
 
   dispose(): void {
     this.stop();
-    this.sineOsc?.stop();
-    this.triOsc?.stop();
-    this.sineOsc?.dispose();
-    this.triOsc?.dispose();
-    this.sineGain?.dispose();
-    this.triGain?.dispose();
+    this.synth?.dispose();
     this.filter?.dispose();
-    this.env?.dispose();
 
-    this.sineOsc = null;
-    this.triOsc = null;
-    this.env = null;
+    this.synth = null;
+    this.filter = null;
     this.initPromise = null;
   }
 }

@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bug,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Grid,
+  HandMetal,
+  ListOrdered,
   Music,
   Pause,
   Play,
   RotateCcw,
+  Ruler,
   Sparkles,
   Square,
   Volume2,
@@ -18,9 +23,9 @@ import {
   getBaseYulmyeong,
   getScoreNoteMeta,
 } from '../../constants/dansoNotes';
+import { getHandSizeScale } from '../../constants/handSize';
 import {
   DANSO_SAMPLE_SCORES,
-  findNextPlayableIndex,
   type DansoScore,
   type JeongganCell,
 } from '../../constants/dansoScores';
@@ -29,11 +34,22 @@ import {
   type ActiveSubHighlight,
 } from '../../hooks/useCellSequencePlayback';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
+import { useVisualPlaybackSequence } from '../../hooks/useVisualPlaybackSequence';
 import type { DansoScoreYulmyeong } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
 import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
+import {
+  computePlaybackSequence,
+  type PlaybackOrderMode,
+  type PlaybackSequenceResult,
+} from '../../utils/playbackSequence';
+import type { VirtualDansoConfig } from '../../utils/virtualDansoSettings';
+import { BreathGauge } from '../common/BreathGauge';
+import { HandSizeToggle } from '../common/HandSizeToggle';
 import { JeongganboViewer } from './JeongganboViewer';
 import { StaffScoreView } from './StaffScoreView';
+
+export { computePlaybackSequence };
 
 export type ScoreFormat = 'jeongganbo' | 'staff';
 
@@ -43,12 +59,33 @@ export interface PracticePulse {
   source: 'fingering' | 'pitch' | 'virtual';
 }
 
+export interface ScoreBreathStatus {
+  isActive: boolean;
+  isBlowing: boolean;
+  breathIntensity: number;
+  threshold: number;
+  onToggleMic?: () => void;
+}
+
 interface ScoreViewerProps {
   inputMode: 'real' | 'virtual';
   /** 실시간 연속 입력 (실물 악기 모드: 웹캠 운지 또는 마이크 음정) */
   liveMatchedNote?: DansoScoreYulmyeong | null;
   /** 일회성 트리거 입력 (가상 악기 모드: 구멍 터치/연주 시 seq 증가) */
   virtualPulse?: PracticePulse | null;
+  /** 선율 연습 통합 가상 단소 설정 */
+  virtualDansoConfig?: VirtualDansoConfig;
+  /** 가상 단소 설정 변경 콜백 */
+  onDansoSettingsChange?: (settings: VirtualDansoConfig) => void;
+  /** 손 크기 캘리브레이션 트리거 */
+  calibrateDanso?: () => void;
+  /** 악보 한 켠에 표시할 실시간 호흡 상태 */
+  breathStatus?: ScoreBreathStatus;
+  /** 재생 순서 모드 (기본 visualRowMajor: 왼쪽->오른쪽, 위->아래) */
+  playbackOrderMode?: PlaybackOrderMode;
+  onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
+  /** QA/디버그용: computePlaybackSequence 결과 노출 콜백 */
+  onPlaybackSequenceComputed?: (result: PlaybackSequenceResult) => void;
   /** 현재 목표 음이 바뀔 때 상위 컴포넌트에 알림 */
   onTargetNoteChange?: (note: DansoScoreYulmyeong) => void;
   /** 악보 칸 클릭/재생 시 단일 율명 미리듣기 콜백 */
@@ -70,6 +107,13 @@ export function ScoreViewer({
   inputMode,
   liveMatchedNote = null,
   virtualPulse = null,
+  virtualDansoConfig,
+  onDansoSettingsChange,
+  calibrateDanso,
+  breathStatus,
+  playbackOrderMode,
+  onPlaybackOrderModeChange,
+  onPlaybackSequenceComputed,
   onTargetNoteChange,
   onPreviewNote,
   onPreviewCell,
@@ -80,8 +124,20 @@ export function ScoreViewer({
   );
   const [scoreFormat, setScoreFormat] = useState<ScoreFormat>('jeongganbo');
   const [practiceMode, setPracticeMode] = useState(true);
+  const [localOrderMode, setLocalOrderMode] =
+    useState<PlaybackOrderMode>('visualRowMajor');
+  const [debugSequenceOn, setDebugSequenceOn] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
+
+  const effectiveOrderMode = playbackOrderMode ?? localOrderMode;
+  const handleToggleOrderMode = useCallback(
+    (nextMode: PlaybackOrderMode) => {
+      setLocalOrderMode(nextMode);
+      onPlaybackOrderModeChange?.(nextMode);
+    },
+    [onPlaybackOrderModeChange],
+  );
 
   // 박자 재생 & 메트로놈 & 모범 연주 전체 듣기 상태
   const [isBeatPlaying, setIsBeatPlaying] = useState(false);
@@ -92,6 +148,11 @@ export function ScoreViewer({
   const [bpm, setBpm] = useState(DANSO_SAMPLE_SCORES[0].bpm);
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [currentBeatPulse, setCurrentBeatPulse] = useState(0);
+
+  const scoreContainerRef = useRef<HTMLDivElement | null>(null);
+  const currentSeqCursorRef = useRef(0);
+  const isModelPlayingRef = useRef(false);
+  isModelPlayingRef.current = isModelPlaying;
 
   const metronomeRef = useRef<MetronomeAudio | null>(null);
   const modelPlayerRef = useRef<ModelPerformancePlayer | null>(null);
@@ -113,12 +174,45 @@ export function ScoreViewer({
     [selectedScoreId],
   );
 
+  const handleModelComplete = useCallback(() => {
+    setIsModelPlaying(false);
+    setModelSubHighlight(null);
+    currentSeqCursorRef.current = 0;
+  }, []);
+
+  const { sequenceResult, recomputeNow } = useVisualPlaybackSequence({
+    containerRef: scoreContainerRef,
+    score: selectedScore,
+    mode: effectiveOrderMode,
+    bpm,
+    debugMode: debugSequenceOn,
+    onComputed: onPlaybackSequenceComputed,
+    onLayoutReschedule: (nextResult) => {
+      if (isModelPlayingRef.current) {
+        // 재생 중 레이아웃 변경 시 다음 재생 인덱스부터 재스케줄링
+        modelPlayerRef.current?.rescheduleFromStep(
+          currentSeqCursorRef.current + 1,
+          nextResult.sequence,
+          bpm,
+          (cellIndex, startToken, endToken, seqIndex) => {
+            currentSeqCursorRef.current = seqIndex;
+            setActiveIndex(cellIndex);
+            setModelSubHighlight({ cellIndex, startToken, endToken });
+          },
+          handleModelComplete,
+        );
+      }
+    },
+  });
+
+  const playbackOrder = sequenceResult.playbackOrder;
+
   const playableIndices = useMemo(
     () =>
-      selectedScore.cells
-        .map((c, idx) => (c.note ? idx : -1))
-        .filter((idx) => idx !== -1),
-    [selectedScore],
+      playbackOrder.filter(
+        (cellIdx) => selectedScore.cells[cellIdx]?.note !== null,
+      ),
+    [playbackOrder, selectedScore.cells],
   );
 
   const currentCell = selectedScore.cells[activeIndex];
@@ -159,27 +253,42 @@ export function ScoreViewer({
       return;
     }
 
+    // 재생 시작 직전 현재 DOM 좌표 기준으로 재생 시퀀스 재계산
+    const latest = recomputeNow(false);
+
     setIsBeatPlaying(false);
     stopCellSequence();
     setBeatProgress(0);
     setIsCompleted(false);
     setIsModelPlaying(true);
+    currentSeqCursorRef.current = 0;
 
     await modelPlayerRef.current?.start({
       score: selectedScore,
       bpm,
-      onHighlightStep: (cellIndex, startToken, endToken) => {
+      sequence: latest.sequence,
+      onHighlightStep: (cellIndex, startToken, endToken, seqIndex) => {
+        currentSeqCursorRef.current = seqIndex;
         setActiveIndex(cellIndex);
         setModelSubHighlight({ cellIndex, startToken, endToken });
       },
       onComplete: () => {
-        setIsModelPlaying(false);
-        setModelSubHighlight(null);
-        const firstIdx = findNextPlayableIndex(selectedScore.cells, -1);
-        setActiveIndex(firstIdx === -1 ? 0 : firstIdx);
+        handleModelComplete();
+        const firstPlayable = latest.playbackOrder.find(
+          (idx) => selectedScore.cells[idx]?.note !== null,
+        );
+        setActiveIndex(firstPlayable ?? 0);
       },
     });
-  }, [bpm, isModelPlaying, selectedScore, stopCellSequence, stopModelPlayback]);
+  }, [
+    bpm,
+    handleModelComplete,
+    isModelPlaying,
+    recomputeNow,
+    selectedScore,
+    stopCellSequence,
+    stopModelPlayback,
+  ]);
 
   useEffect(() => {
     if (currentTargetNote && !isCompleted) {
@@ -189,15 +298,19 @@ export function ScoreViewer({
 
   const advanceToNextPlayable = useCallback(() => {
     setActiveIndex((prevIdx) => {
-      const nextIdx = findNextPlayableIndex(selectedScore.cells, prevIdx);
-      if (nextIdx === -1) {
+      const currentPlayPos = playableIndices.indexOf(prevIdx);
+      const nextIdx =
+        currentPlayPos >= 0
+          ? playableIndices[currentPlayPos + 1]
+          : playableIndices[0];
+      if (nextIdx === undefined) {
         setIsCompleted(true);
         onSongComplete?.(selectedScore.title);
         return prevIdx;
       }
       return nextIdx;
     });
-  }, [selectedScore.cells, selectedScore.title, onSongComplete]);
+  }, [playableIndices, selectedScore.title, onSongComplete]);
 
   // 1) 독립 메트로놈 타이머 (연습 모드 중에도 켜고 끌 수 있음)
   useEffect(() => {
@@ -223,13 +336,14 @@ export function ScoreViewer({
     };
   }, [metronomeOn, bpm, selectedScore.beatsPerMeasure]);
 
-  // 2) 박자(duration)에 맞춘 부드러운 하이라이트 자동 이동 (공용 훅 사용)
+  // 2) 박자(duration)에 맞춘 부드러운 하이라이트 자동 이동 (시각적 정렬 playbackOrder 적용)
   useJeongganAutoPlayer({
     isPlaying: isBeatPlaying,
     isCompleted,
     bpm,
     cells: selectedScore.cells,
     activeIndex,
+    playbackOrder,
     onCellEnter: (idx) => {
       const cell = selectedScore.cells[idx];
       if (!cell || !cell.note) return;
@@ -340,8 +454,7 @@ export function ScoreViewer({
       DANSO_SAMPLE_SCORES.find((s) => s.id === songId) ??
       DANSO_SAMPLE_SCORES[0];
     setBpm(song.bpm);
-    const firstPlayable = findNextPlayableIndex(song.cells, -1);
-    setActiveIndex(firstPlayable === -1 ? 0 : firstPlayable);
+    setActiveIndex(0);
     setIsCompleted(false);
     lastAdvanceAtRef.current = 0;
   };
@@ -351,8 +464,11 @@ export function ScoreViewer({
     stopCellSequence();
     setIsBeatPlaying(false);
     setBeatProgress(0);
-    const firstPlayable = findNextPlayableIndex(selectedScore.cells, -1);
-    setActiveIndex(firstPlayable === -1 ? 0 : firstPlayable);
+    const latest = recomputeNow(false);
+    const firstPlayable = latest.playbackOrder.find(
+      (idx) => selectedScore.cells[idx]?.note !== null,
+    );
+    setActiveIndex(firstPlayable ?? 0);
     setIsCompleted(false);
     lastAdvanceAtRef.current = 0;
   };
@@ -360,11 +476,9 @@ export function ScoreViewer({
   const handleStepPrev = () => {
     setIsBeatPlaying(false);
     setIsCompleted(false);
-    for (let i = activeIndex - 1; i >= 0; i -= 1) {
-      if (selectedScore.cells[i].note) {
-        setActiveIndex(i);
-        return;
-      }
+    const pos = playableIndices.indexOf(activeIndex);
+    if (pos > 0) {
+      setActiveIndex(playableIndices[pos - 1]);
     }
   };
 
@@ -438,6 +552,37 @@ export function ScoreViewer({
 
           <button
             type="button"
+            onClick={() =>
+              handleToggleOrderMode(
+                effectiveOrderMode === 'visualRowMajor'
+                  ? 'dataDriven'
+                  : 'visualRowMajor',
+              )
+            }
+            title="재생 순서 기준 전환 (화면 행 우선 ↔ 악보 데이터 순)"
+            className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+          >
+            <ListOrdered className="h-3.5 w-3.5" />
+            {effectiveOrderMode === 'visualRowMajor'
+              ? '화면 행 우선'
+              : '악보 원순서'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDebugSequenceOn((prev) => !prev)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
+              debugSequenceOn
+                ? 'border-violet-400 bg-violet-50 text-violet-800'
+                : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+            }`}
+          >
+            <Bug className="h-3.5 w-3.5" />
+            순서 번호
+          </button>
+
+          <button
+            type="button"
             onClick={() => setPracticeMode((prev) => !prev)}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
               practiceMode
@@ -502,7 +647,14 @@ export function ScoreViewer({
             type="button"
             onClick={() => {
               stopModelPlayback();
-              if (isCompleted) handleReset();
+              if (isCompleted) {
+                handleReset();
+              } else if (!isBeatPlaying) {
+                const latest = recomputeNow(false);
+                if (!latest.playbackOrder.includes(activeIndex)) {
+                  setActiveIndex(latest.playbackOrder[0] ?? 0);
+                }
+              }
               setIsBeatPlaying((prev) => !prev);
             }}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold text-white transition-colors ${
@@ -672,60 +824,176 @@ export function ScoreViewer({
         </div>
       </div>
 
-      {/* 악보 본문 (정간보 격자 또는 일반 오선보) */}
-      <div className="mt-4">
-        {scoreFormat === 'jeongganbo' ? (
-          <JeongganboViewer
-            embedded
-            score={selectedScore}
-            activeCellIndex={isCompleted ? null : activeIndex}
-            activeSubHighlight={
-              isModelPlaying ? modelSubHighlight : subHighlight
-            }
-            beatProgress={beatProgress}
-            isBeatPlaying={isBeatPlaying}
-            isCompleted={isCompleted}
-            onSelectCell={(cell, idx) => {
-              stopModelPlayback();
-              setIsBeatPlaying(false);
-              setBeatProgress(0);
-              setIsCompleted(false);
-              setActiveIndex(idx);
-              const { cellDurationSec } = playCellSequence(cell, idx, bpm, {
-                withAudio: false,
-              });
-              if (onPreviewCell) {
-                onPreviewCell(cell, cellDurationSec);
-              } else if (cell.note) {
-                onPreviewNote?.(cell.note);
+      {/* 가상 단소 설정 연동 바 (손 크기 / 허공·터치 모드 / 호흡 민감도 / 캘리브레이션) */}
+      {virtualDansoConfig && onDansoSettingsChange && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/45 p-3 text-xs">
+          <div className="min-w-[240px] flex-1">
+            <HandSizeToggle
+              compact
+              value={virtualDansoConfig.handSizeOption}
+              onChange={(option) =>
+                onDansoSettingsChange({
+                  ...virtualDansoConfig,
+                  handSizeOption: option,
+                  holeSpacingScale: getHandSizeScale(option),
+                })
               }
-            }}
-            onSelectSubNote={(yulmyeong, idx, tokenIndex) => {
-              stopModelPlayback();
-              setIsBeatPlaying(false);
-              setBeatProgress(0);
-              setIsCompleted(false);
-              setActiveIndex(idx);
-              playSingleSubNote(yulmyeong, idx, tokenIndex);
-              onPreviewNote?.(yulmyeong);
-            }}
-          />
-        ) : (
-          <StaffScoreView
-            score={selectedScore}
-            activeCellIndex={isCompleted ? null : activeIndex}
-            beatProgress={isBeatPlaying ? beatProgress : 1}
-            completedUpTo={
-              isCompleted ? selectedScore.cells.length : activeIndex - 1
-            }
-            onSelectNote={(yulmyeong, idx) => {
-              setIsBeatPlaying(false);
-              setBeatProgress(0);
-              setIsCompleted(false);
-              setActiveIndex(idx);
-              onPreviewNote?.(yulmyeong);
-            }}
-          />
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
+              <button
+                type="button"
+                onClick={() =>
+                  onDansoSettingsChange({
+                    ...virtualDansoConfig,
+                    airDansoEnabled: true,
+                    touchEnabled: false,
+                  })
+                }
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                  virtualDansoConfig.airDansoEnabled
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <Camera className="h-3.5 w-3.5" />
+                허공 운지
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onDansoSettingsChange({
+                    ...virtualDansoConfig,
+                    airDansoEnabled: false,
+                    touchEnabled: true,
+                  })
+                }
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                  !virtualDansoConfig.airDansoEnabled
+                    ? 'bg-amber-500 text-white'
+                    : 'text-stone-600 hover:text-stone-900'
+                }`}
+              >
+                <HandMetal className="h-3.5 w-3.5" />
+                터치
+              </button>
+            </div>
+
+            <label className="flex items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-2.5 py-1.5 font-semibold text-sky-900">
+              <span>호흡 민감도</span>
+              <input
+                type="range"
+                min={1}
+                max={100}
+                step={1}
+                value={virtualDansoConfig.sensitivity}
+                onChange={(e) =>
+                  onDansoSettingsChange({
+                    ...virtualDansoConfig,
+                    sensitivity: Number(e.target.value),
+                  })
+                }
+                className="w-20 accent-sky-600"
+              />
+            </label>
+
+            {calibrateDanso && (
+              <button
+                type="button"
+                onClick={calibrateDanso}
+                className="inline-flex items-center gap-1 rounded-xl border border-violet-300 bg-white px-2.5 py-1.5 font-bold text-violet-800 hover:bg-violet-50"
+              >
+                <Ruler className="h-3.5 w-3.5" />
+                캘리브레이션
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 악보 본문 (정간보 격자 또는 일반 오선보) + 세로 호흡 게이지 */}
+      <div className="mt-4 flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          {scoreFormat === 'jeongganbo' ? (
+            <JeongganboViewer
+              embedded
+              containerRef={scoreContainerRef}
+              score={selectedScore}
+              playbackOrder={playbackOrder}
+              debugMode={debugSequenceOn}
+              activeCellIndex={isCompleted ? null : activeIndex}
+              activeSubHighlight={
+                isModelPlaying ? modelSubHighlight : subHighlight
+              }
+              beatProgress={beatProgress}
+              isBeatPlaying={isBeatPlaying}
+              isCompleted={isCompleted}
+              onSelectCell={(cell, idx) => {
+                stopModelPlayback();
+                setIsBeatPlaying(false);
+                setBeatProgress(0);
+                setIsCompleted(false);
+                setActiveIndex(idx);
+                const { cellDurationSec } = playCellSequence(cell, idx, bpm, {
+                  withAudio: false,
+                });
+                if (onPreviewCell) {
+                  onPreviewCell(cell, cellDurationSec);
+                } else if (cell.note) {
+                  onPreviewNote?.(cell.note);
+                }
+              }}
+              onSelectSubNote={(yulmyeong, idx, tokenIndex) => {
+                stopModelPlayback();
+                setIsBeatPlaying(false);
+                setBeatProgress(0);
+                setIsCompleted(false);
+                setActiveIndex(idx);
+                playSingleSubNote(yulmyeong, idx, tokenIndex);
+                onPreviewNote?.(yulmyeong);
+              }}
+            />
+          ) : (
+            <StaffScoreView
+              score={selectedScore}
+              activeCellIndex={isCompleted ? null : activeIndex}
+              beatProgress={isBeatPlaying ? beatProgress : 1}
+              completedUpTo={
+                isCompleted ? selectedScore.cells.length : activeIndex - 1
+              }
+              onSelectNote={(yulmyeong, idx) => {
+                setIsBeatPlaying(false);
+                setBeatProgress(0);
+                setIsCompleted(false);
+                setActiveIndex(idx);
+                onPreviewNote?.(yulmyeong);
+              }}
+            />
+          )}
+        </div>
+
+        {breathStatus && (
+          <div className="hidden shrink-0 sm:block">
+            <BreathGauge
+              orientation="vertical"
+              isActive={breathStatus.isActive}
+              isBlowing={breathStatus.isBlowing}
+              breathIntensity={breathStatus.breathIntensity}
+              threshold={breathStatus.threshold}
+              sensitivity={virtualDansoConfig?.sensitivity ?? 62}
+              onSensitivityChange={(val) => {
+                if (virtualDansoConfig && onDansoSettingsChange) {
+                  onDansoSettingsChange({
+                    ...virtualDansoConfig,
+                    sensitivity: val,
+                  });
+                }
+              }}
+              onToggleMic={breathStatus.onToggleMic ?? (() => {})}
+            />
+          </div>
         )}
       </div>
     </div>

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bug,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Footprints,
+  ListOrdered,
   Mic,
   MicOff,
   Music,
@@ -19,19 +21,21 @@ import {
   DANSO_NOTES,
   getDansoFrequencyHz,
   getScoreNoteMeta,
-  matchNoteByHoles,
 } from '../../constants/dansoNotes';
 import {
   DANSO_SAMPLE_SCORES,
-  findNextPlayableIndex,
   type DansoScore,
 } from '../../constants/dansoScores';
+import {
+  getHandSizeScale,
+  type HandSizeOption,
+} from '../../constants/handSize';
 import {
   useCellSequencePlayback,
   type ActiveSubHighlight,
 } from '../../hooks/useCellSequencePlayback';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
-import { useMultiTouchHoles } from '../../hooks/useMultiTouchHoles';
+import { useVisualPlaybackSequence } from '../../hooks/useVisualPlaybackSequence';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
 import type {
   DansoScoreYulmyeong,
@@ -40,14 +44,25 @@ import type {
 } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
 import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
+import type { PlaybackOrderMode } from '../../utils/playbackSequence';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
-import { DansoTube } from '../common/DansoTube';
+import { loadUserProgress } from '../../utils/userProgressStorage';
+import {
+  loadVirtualDansoSettings,
+  saveVirtualDansoSettings,
+  type VirtualDansoConfig,
+} from '../../utils/virtualDansoSettings';
 import { FullscreenButton } from '../common/FullscreenButton';
-import { ScaledDansoStage } from '../common/ScaledDansoStage';
+import { VisualVirtualDanso } from '../practice/VisualVirtualDanso';
 import { JeongganboViewer } from '../score/JeongganboViewer';
 
 interface SongPracticeTabProps {
   audioPitch: UseAudioPitchReturn;
+  studentId?: string;
+  handSize?: HandSizeOption;
+  playbackOrderMode?: PlaybackOrderMode;
+  onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
+  onHandSizeChange?: (next: HandSizeOption) => void;
   onSongComplete?: (songTitle: string) => void;
 }
 
@@ -55,14 +70,56 @@ type SongPracticeMode = 'auto' | 'step';
 
 /**
  * [정간보 선율 연습] 전용 메뉴 컴포넌트.
- * - 아리랑, 새야새야, 도라지타령 정간보를 화면 중앙에 크게 렌더링
- * - 자동 스크롤(메트로놈) 모드 & 진도 대기(Step-by-step: 마이크 피치 / 가상 단소 터치) 모드 지원
- * - 우측/하단에 보조 미니 가상 단소와 현재 운지법 표시
+ * - 아리랑, 새야새야, 도라지타령, 너영나영 정간보를 화면 중앙에 크게 렌더링
+ * - 자동 스크롤(메트로놈) 모드 & 진도 대기(Step-by-step: 마이크 피치 / 통합 가상 단소) 모드 지원
+ * - 우측에 손 크기 맞춤·허공 운지·호흡 게이트가 통합된 VisualVirtualDanso 렌더링
  */
 export function SongPracticeTab({
   audioPitch,
+  studentId,
+  handSize,
+  playbackOrderMode,
+  onPlaybackOrderModeChange,
+  onHandSizeChange,
   onSongComplete,
 }: SongPracticeTabProps) {
+  const [localOrderMode, setLocalOrderMode] = useState<PlaybackOrderMode>(
+    () => playbackOrderMode ?? loadUserProgress().playbackOrderMode,
+  );
+  const [debugSequenceOn, setDebugSequenceOn] = useState(false);
+  const effectiveOrderMode = playbackOrderMode ?? localOrderMode;
+
+  const handleToggleOrderMode = useCallback(
+    (nextMode: PlaybackOrderMode) => {
+      setLocalOrderMode(nextMode);
+      onPlaybackOrderModeChange?.(nextMode);
+    },
+    [onPlaybackOrderModeChange],
+  );
+
+  const initialHandSize = handSize ?? loadUserProgress().handSize;
+  const [dansoConfig, setDansoConfig] = useState<VirtualDansoConfig>(() =>
+    loadVirtualDansoSettings(studentId, initialHandSize),
+  );
+  const effectiveConfig: VirtualDansoConfig =
+    handSize && handSize !== dansoConfig.handSizeOption
+      ? {
+          ...dansoConfig,
+          handSizeOption: handSize,
+          holeSpacingScale: getHandSizeScale(handSize),
+        }
+      : dansoConfig;
+
+  const handleDansoConfigChange = useCallback(
+    (next: VirtualDansoConfig) => {
+      setDansoConfig(next);
+      saveVirtualDansoSettings(studentId, next);
+      if (next.handSizeOption !== handSize) {
+        onHandSizeChange?.(next.handSizeOption);
+      }
+    },
+    [studentId, handSize, onHandSizeChange],
+  );
   const [selectedScoreId, setSelectedScoreId] = useState(
     DANSO_SAMPLE_SCORES[0].id,
   );
@@ -90,8 +147,14 @@ export function SongPracticeTab({
   const modelPlayerRef = useRef<ModelPerformancePlayer | null>(null);
   const lastStepAdvanceAtRef = useRef<number>(0);
   const lastPitchNoteRef = useRef<DansoScoreYulmyeong | null>(null);
-  const playVirtualRef = useRef<(noteId: DansoYulmyeong) => void>(() => {});
   const [miniYeokchwi, setMiniYeokchwi] = useState(false);
+  const [guideHoles, setGuideHoles] = useState<HoleStates>([
+    true,
+    false,
+    false,
+    false,
+    false,
+  ]);
 
   const {
     subHighlight,
@@ -100,22 +163,10 @@ export function SongPracticeTab({
     stopCellSequence,
   } = useCellSequencePlayback();
 
-  const {
-    holes: miniHoles,
-    setHoles: setMiniHoles,
-    toggleHole: toggleMiniHole,
-    handleHolePointerDown,
-    handleHolePointerUp,
-    handleHolePointerLeave,
-  } = useMultiTouchHoles({
-    initialHoles: [true, false, false, false, false],
-    onHolesCommit: (nextHoles) => {
-      const matched = matchNoteByHoles(nextHoles);
-      if (matched) {
-        playVirtualRef.current(matched.id);
-      }
-    },
-  });
+  const scoreContainerRef = useRef<HTMLDivElement | null>(null);
+  const currentSeqCursorRef = useRef(0);
+  const isModelPlayingRef = useRef(false);
+  isModelPlayingRef.current = isModelPlaying;
 
   const selectedScore: DansoScore = useMemo(
     () =>
@@ -124,12 +175,43 @@ export function SongPracticeTab({
     [selectedScoreId],
   );
 
+  const handleModelComplete = useCallback(() => {
+    setIsModelPlaying(false);
+    setModelSubHighlight(null);
+    currentSeqCursorRef.current = 0;
+  }, []);
+
+  const { sequenceResult, recomputeNow } = useVisualPlaybackSequence({
+    containerRef: scoreContainerRef,
+    score: selectedScore,
+    mode: effectiveOrderMode,
+    bpm,
+    debugMode: debugSequenceOn,
+    onLayoutReschedule: (nextResult) => {
+      if (isModelPlayingRef.current) {
+        modelPlayerRef.current?.rescheduleFromStep(
+          currentSeqCursorRef.current + 1,
+          nextResult.sequence,
+          bpm,
+          (cellIndex, startToken, endToken, seqIndex) => {
+            currentSeqCursorRef.current = seqIndex;
+            setActiveIndex(cellIndex);
+            setModelSubHighlight({ cellIndex, startToken, endToken });
+          },
+          handleModelComplete,
+        );
+      }
+    },
+  });
+
+  const playbackOrder = sequenceResult.playbackOrder;
+
   const playableIndices = useMemo(
     () =>
-      selectedScore.cells
-        .map((c, idx) => (c.note ? idx : -1))
-        .filter((idx) => idx !== -1),
-    [selectedScore],
+      playbackOrder.filter(
+        (cellIdx) => selectedScore.cells[cellIdx]?.note !== null,
+      ),
+    [playbackOrder, selectedScore.cells],
   );
 
   const currentCell = selectedScore.cells[activeIndex];
@@ -175,40 +257,56 @@ export function SongPracticeTab({
       return;
     }
 
+    const latest = recomputeNow(false);
+
     setIsAutoPlaying(false);
     stopCellSequence();
     setBeatProgress(0);
     setIsCompleted(false);
     setIsModelPlaying(true);
+    currentSeqCursorRef.current = 0;
 
     await modelPlayerRef.current?.start({
       score: selectedScore,
       bpm,
-      onHighlightStep: (cellIndex, startToken, endToken) => {
+      sequence: latest.sequence,
+      onHighlightStep: (cellIndex, startToken, endToken, seqIndex) => {
+        currentSeqCursorRef.current = seqIndex;
         setActiveIndex(cellIndex);
         setModelSubHighlight({ cellIndex, startToken, endToken });
       },
       onComplete: () => {
-        setIsModelPlaying(false);
-        setModelSubHighlight(null);
-        const firstIdx = findNextPlayableIndex(selectedScore.cells, -1);
-        setActiveIndex(firstIdx === -1 ? 0 : firstIdx);
+        handleModelComplete();
+        const firstIdx = latest.playbackOrder.find(
+          (idx) => selectedScore.cells[idx]?.note !== null,
+        );
+        setActiveIndex(firstIdx ?? 0);
       },
     });
-  }, [bpm, isModelPlaying, selectedScore, stopCellSequence, stopModelPlayback]);
+  }, [
+    bpm,
+    handleModelComplete,
+    isModelPlaying,
+    recomputeNow,
+    selectedScore,
+    stopCellSequence,
+    stopModelPlayback,
+  ]);
 
   // 목표 음이 바뀔 때 가상 단소 가이드 운지 & 청성(역취) 호흡 상태 동기화
   useEffect(() => {
     if (targetNoteMeta) {
-      setMiniHoles([...targetNoteMeta.holes] as HoleStates);
+      setGuideHoles([...targetNoteMeta.holes] as HoleStates);
       setMiniYeokchwi(targetNoteMeta.isCheongseong);
     }
-  }, [targetNoteMeta, setMiniHoles]);
+  }, [targetNoteMeta]);
 
   const advanceToNextPlayable = useCallback(() => {
     setActiveIndex((prevIdx) => {
-      const nextIdx = findNextPlayableIndex(selectedScore.cells, prevIdx);
-      if (nextIdx === -1) {
+      const pos = playableIndices.indexOf(prevIdx);
+      const nextIdx =
+        pos >= 0 ? playableIndices[pos + 1] : playableIndices[0];
+      if (nextIdx === undefined) {
         setIsCompleted(true);
         setIsAutoPlaying(false);
         onSongComplete?.(selectedScore.title);
@@ -216,15 +314,16 @@ export function SongPracticeTab({
       }
       return nextIdx;
     });
-  }, [selectedScore.cells, selectedScore.title, onSongComplete]);
+  }, [playableIndices, selectedScore.title, onSongComplete]);
 
-  // 1) 자동 스크롤(메트로놈) 모드 실행 루프 (공용 훅 + 분할 음 N등분 순차 재생)
+  // 1) 자동 스크롤(메트로놈) 모드 실행 루프 (시각적 정렬 playbackOrder + 분할 음 N등분 순차 재생)
   useJeongganAutoPlayer({
     isPlaying: practiceMode === 'auto' && isAutoPlaying,
     isCompleted,
     bpm,
     cells: selectedScore.cells,
     activeIndex,
+    playbackOrder,
     onCellEnter: (idx) => {
       if (metronomeSoundOn) {
         metronomeRef.current?.playClick(
@@ -302,16 +401,12 @@ export function SongPracticeTab({
     advanceToNextPlayable,
   ]);
 
-  const handlePlayVirtualNote = useCallback(
-    (noteId: DansoYulmyeong) => {
-      const playedId: DansoScoreYulmyeong = miniYeokchwi
+  // VisualVirtualDanso에서 유효 발음(지공 조합 + 호흡/터치) 완료 시 진도 판정
+  const handleVirtualNoteSounded = useCallback(
+    (noteId: DansoYulmyeong, playedYeokchwi: boolean) => {
+      const playedId: DansoScoreYulmyeong = playedYeokchwi
         ? (`청${noteId}` as DansoScoreYulmyeong)
         : noteId;
-
-      void synthRef.current?.playSample({
-        frequencyHz: getDansoFrequencyHz(noteId, miniYeokchwi),
-        durationSec: 0.7,
-      });
 
       if (practiceMode === 'step' && !isCompleted && targetNoteMeta) {
         if (noteId === targetNoteMeta.baseId) {
@@ -321,21 +416,25 @@ export function SongPracticeTab({
           advanceToNextPlayable();
         } else {
           setStepFeedback(
-            `방금 연주한 음은 '${playedId}'예요. 목표 음 '${targetNoteMeta.id}'를 눌러 보세요!`,
+            `방금 연주한 음은 '${playedId}'예요. 목표 음 '${targetNoteMeta.id}'를 연주해 보세요!`,
           );
         }
       }
     },
-    [
-      practiceMode,
-      isCompleted,
-      targetNoteMeta,
-      miniYeokchwi,
-      advanceToNextPlayable,
-    ],
+    [practiceMode, isCompleted, targetNoteMeta, advanceToNextPlayable],
   );
 
-  playVirtualRef.current = handlePlayVirtualNote;
+  // 하단 원터치 율명 버튼용 직접 미리듣기 + 진도 판정
+  const handlePlayOneTouchNote = useCallback(
+    (noteId: DansoYulmyeong) => {
+      void synthRef.current?.playSample({
+        frequencyHz: getDansoFrequencyHz(noteId, miniYeokchwi),
+        durationSec: 0.7,
+      });
+      handleVirtualNoteSounded(noteId, miniYeokchwi);
+    },
+    [miniYeokchwi, handleVirtualNoteSounded],
+  );
 
   const handleSelectSong = (songId: string) => {
     stopModelPlayback();
@@ -347,8 +446,7 @@ export function SongPracticeTab({
       DANSO_SAMPLE_SCORES.find((s) => s.id === songId) ??
       DANSO_SAMPLE_SCORES[0];
     setBpm(song.bpm);
-    const first = findNextPlayableIndex(song.cells, -1);
-    setActiveIndex(first === -1 ? 0 : first);
+    setActiveIndex(0);
     setIsCompleted(false);
     setStepFeedback('강조된 정간 칸의 음을 연주해 보세요.');
   };
@@ -358,8 +456,11 @@ export function SongPracticeTab({
     stopCellSequence();
     setIsAutoPlaying(false);
     setBeatProgress(0);
-    const first = findNextPlayableIndex(selectedScore.cells, -1);
-    setActiveIndex(first === -1 ? 0 : first);
+    const latest = recomputeNow(false);
+    const first = latest.playbackOrder.find(
+      (idx) => selectedScore.cells[idx]?.note !== null,
+    );
+    setActiveIndex(first ?? 0);
     setIsCompleted(false);
     setStepFeedback('처음부터 다시 시작합니다.');
   };
@@ -420,6 +521,35 @@ export function SongPracticeTab({
                   자동 스크롤 (메트로놈)
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() =>
+                  handleToggleOrderMode(
+                    effectiveOrderMode === 'visualRowMajor'
+                      ? 'dataDriven'
+                      : 'visualRowMajor',
+                  )
+                }
+                title="재생 순서 기준 전환 (화면 행 우선 ↔ 악보 원순서)"
+                className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
+              >
+                <ListOrdered className="h-3.5 w-3.5" />
+                {effectiveOrderMode === 'visualRowMajor'
+                  ? '화면 행 우선'
+                  : '악보 원순서'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDebugSequenceOn((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  debugSequenceOn
+                    ? 'border-violet-400 bg-violet-50 text-violet-800'
+                    : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                }`}
+              >
+                <Bug className="h-3.5 w-3.5" />
+                순서 번호
+              </button>
               <FullscreenButton compact />
             </div>
           </div>
@@ -586,11 +716,9 @@ export function SongPracticeTab({
                 onClick={() => {
                   setIsAutoPlaying(false);
                   setIsCompleted(false);
-                  for (let i = activeIndex - 1; i >= 0; i -= 1) {
-                    if (selectedScore.cells[i].note) {
-                      setActiveIndex(i);
-                      return;
-                    }
+                  const pos = playableIndices.indexOf(activeIndex);
+                  if (pos > 0) {
+                    setActiveIndex(playableIndices[pos - 1]);
                   }
                 }}
                 className="rounded-lg border border-stone-200 bg-white p-1.5 text-stone-600 hover:bg-stone-100"
@@ -640,7 +768,10 @@ export function SongPracticeTab({
           <div className="mt-4">
             <JeongganboViewer
               embedded
+              containerRef={scoreContainerRef}
               score={selectedScore}
+              playbackOrder={playbackOrder}
+              debugMode={debugSequenceOn}
               activeCellIndex={isCompleted ? null : activeIndex}
               activeSubHighlight={
                 isModelPlaying ? modelSubHighlight : subHighlight
@@ -768,46 +899,30 @@ export function SongPracticeTab({
             )}
           </div>
 
-          {/* 60% 영역을 채우는 가상 단소(슬라이더 확대 + overflow: auto + touch-action: none) + 원터치 단축 바 */}
-          <div className="mt-4 flex flex-1 flex-col gap-4 xl:flex-row">
-            <ScaledDansoStage
-              scale={dansoScale}
-              onScaleChange={setDansoScale}
-              containerClassName="min-h-[58vh]"
-            >
-              <DansoTube
-                size="zoom"
-                holes={miniHoles}
-                isBlowing={miniYeokchwi}
-                showBreathFlow={miniYeokchwi}
-                showBackLabel
-                showFrontLabels
-                onToggleHole={toggleMiniHole}
-                onHolePointerDown={handleHolePointerDown}
-                onHolePointerUp={handleHolePointerUp}
-                onHolePointerLeave={handleHolePointerLeave}
-              />
-            </ScaledDansoStage>
+          {/* 통합 가상 단소(손 크기 맞춤 · 허공 운지 · 호흡 연동 · 캘리브레이션) + 원터치 단축 바 */}
+          <div className="mt-3 flex flex-1 flex-col gap-4">
+            <VisualVirtualDanso
+              config={effectiveConfig}
+              onConfigChange={handleDansoConfigChange}
+              yeokchwi={miniYeokchwi}
+              onYeokchwiChange={setMiniYeokchwi}
+              dansoScale={dansoScale}
+              onDansoScaleChange={setDansoScale}
+              guideHoles={guideHoles}
+              onNoteSounded={handleVirtualNoteSounded}
+            />
 
-            {/* 빠른 5음 원터치 연주 & 평취/청성 전환 */}
-            <div className="flex shrink-0 flex-col gap-2 xl:w-44">
-              <div className="flex items-center justify-between gap-1">
+            {/* 빠른 5음 원터치 연주 바 */}
+            <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5">
+              <div className="mb-1.5 flex items-center justify-between gap-1">
                 <p className="text-[11px] font-bold text-stone-600">
-                  원터치 율명
+                  원터치 율명 미리듣기
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setMiniYeokchwi((prev) => !prev)}
-                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${
-                    miniYeokchwi
-                      ? 'bg-sky-600 text-white'
-                      : 'bg-stone-200 text-stone-700'
-                  }`}
-                >
-                  {miniYeokchwi ? '청성(입김 세게)' : '평취(기본음)'}
-                </button>
+                <span className="text-[10px] font-semibold text-stone-500">
+                  {miniYeokchwi ? '청성(역취 2옥타브)' : '평취(기본음)'}
+                </span>
               </div>
-              <div className="grid grid-cols-5 gap-1.5 xl:grid-cols-1">
+              <div className="grid grid-cols-5 gap-1.5">
                 {DANSO_NOTES.map((note) => {
                   const isTarget = note.id === targetNoteMeta?.baseId;
                   const freqHz = getDansoFrequencyHz(note.id, miniYeokchwi);
@@ -816,10 +931,10 @@ export function SongPracticeTab({
                       key={note.id}
                       type="button"
                       onClick={() => {
-                        setMiniHoles([...note.holes] as HoleStates);
-                        handlePlayVirtualNote(note.id);
+                        setGuideHoles([...note.holes] as HoleStates);
+                        handlePlayOneTouchNote(note.id);
                       }}
-                      className={`flex flex-col items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-bold transition-all active:scale-95 xl:flex-row ${
+                      className={`flex flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-xs font-bold transition-all active:scale-95 ${
                         isTarget
                           ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-400/40'
                           : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'

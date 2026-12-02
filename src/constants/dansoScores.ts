@@ -4,11 +4,35 @@ import type { DansoScoreYulmyeong } from '../types/danso';
 
 export type JeongganToken = DansoScoreYulmyeong | '-' | '△';
 
+export interface CellRectMetadata {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface CellNoteInput {
+  pitch: DansoScoreYulmyeong | null;
+  durationUnits?: number;
+  tie?: boolean;
+  subIndex?: number;
+  simultaneous?: boolean;
+  isRest?: boolean;
+}
+
 export interface JeongganCell {
+  /** 선택적 고유 셀 식별자 */
+  id?: string;
   /** 해당 칸의 대표 연주 율명 (빈 붙임표·쉼표 칸은 null) */
   note: DansoScoreYulmyeong | null;
   /** 한 칸 안에 위아래로 들어가는 율명/붙임(-)/쉼표(△) 목록 */
   tokens?: JeongganToken[];
+  /** 확장 음표 목록 (분할음·동시음·붙임표 메타데이터) */
+  notes?: CellNoteInput[];
+  /** true이면 칸 내 여러 음을 화음처럼 동시 발음 */
+  simultaneous?: boolean;
+  /** 테스트·헤드리스 계산용 상대 좌표 메타데이터 */
+  rect?: CellRectMetadata;
   /** 정간 칸 성격: 'note'(연주 음), 'hold'(앞 음 이어 불기 -), 'rest'(△ 쉼표) */
   kind?: 'note' | 'hold' | 'rest';
   /** 박자 길이 (정간 1칸 = 1박) */

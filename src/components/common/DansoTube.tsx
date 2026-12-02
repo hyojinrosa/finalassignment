@@ -1,5 +1,6 @@
-import type { PointerEvent, ReactNode } from 'react';
+import { useMemo, type PointerEvent, type ReactNode } from 'react';
 import { DANSO_HOLE_LABELS } from '../../constants/dansoNotes';
+import { scaleHolePositions } from '../../constants/handSize';
 import type { HoleStates } from '../../types/danso';
 
 export interface DansoHolePosition {
@@ -7,6 +8,8 @@ export interface DansoHolePosition {
   label: string;
   topPercent: number;
   isBack: boolean;
+  /** 인접 지공 간격을 고려해 동적으로 동기화된 Hitbox 반경 (% 단위) */
+  hitboxRadiusPercent?: number;
 }
 
 export const DEFAULT_DANSO_POSITIONS: readonly DansoHolePosition[] = [
@@ -26,6 +29,8 @@ interface DansoTubeProps {
   showFrontLabels?: boolean;
   showChilseong?: boolean;
   holePositions?: readonly DansoHolePosition[];
+  /** 손 크기 맞춤 지공 간격 배율 (작은 손 0.7 / 기본 1.0 / 큰 손 1.15) */
+  handSizeScale?: number;
   onToggleHole?: (index: number) => void;
   onHolePointerDown?: (
     index: number,
@@ -56,12 +61,17 @@ export function DansoTube({
   showFrontLabels = false,
   showChilseong = false,
   holePositions = DEFAULT_DANSO_POSITIONS,
+  handSizeScale = 1,
   onToggleHole,
   onHolePointerDown,
   onHolePointerUp,
   onHolePointerLeave,
   children,
 }: DansoTubeProps) {
+  const scaledHolePositions = useMemo(
+    () => scaleHolePositions(holePositions, handSizeScale),
+    [holePositions, handSizeScale],
+  );
   const isSmall = size === 'sm';
   const isZoom = size === 'zoom';
   const nodePositions = isSmall ? [28, 58, 88] : [26, 55.5, 86];
@@ -153,8 +163,8 @@ export function DansoTube({
         </div>
       ))}
 
-      {/* 제1공~제5공 지공 (Pointer Events 다중 터치 최적화) */}
-      {holePositions.map((hole) => {
+      {/* 제1공~제5공 지공 (Pointer Events 다중 터치 최적화 + 손 크기 간격 부드러운 전환) */}
+      {scaledHolePositions.map((hole) => {
         const isClosed = holes[hole.index];
         const holeAppearance = `touch-none select-none rounded-full border-2 transition-all duration-100 ${holeSizeClass} ${
           isClosed
@@ -166,7 +176,7 @@ export function DansoTube({
           <div
             key={hole.label}
             style={{ top: `${hole.topPercent}%` }}
-            className="absolute left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
+            className="absolute left-1/2 z-10 -translate-x-1/2 -translate-y-1/2 transition-[top,transform] duration-250 ease-out"
           >
             {showBackLabel && hole.isBack && (
               <span
@@ -182,7 +192,12 @@ export function DansoTube({
               <button
                 type="button"
                 aria-label={hole.label}
-                style={{ touchAction: 'none' }}
+                style={{
+                  touchAction: 'none',
+                  padding: hole.hitboxRadiusPercent
+                    ? `${Math.max(2, Math.min(8, Math.round(hole.hitboxRadiusPercent * 1.4)))}px`
+                    : undefined,
+                }}
                 onPointerDown={
                   onHolePointerDown
                     ? (e) => onHolePointerDown(hole.index, e)
@@ -208,8 +223,10 @@ export function DansoTube({
                     ? () => onToggleHole(hole.index)
                     : undefined
                 }
-                className={`flex items-center justify-center ${holeAppearance}`}
-              />
+                className="flex items-center justify-center rounded-full touch-none select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              >
+                <span className={`block ${holeAppearance}`} />
+              </button>
             ) : (
               <div className={holeAppearance} />
             )}

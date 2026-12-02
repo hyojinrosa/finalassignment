@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Music, Wind } from 'lucide-react';
 import { getScoreNoteMeta } from '../../constants/dansoNotes';
 import {
@@ -20,6 +20,12 @@ interface JeongganboViewerProps {
   isCompleted?: boolean;
   /** true이면 ScoreViewer/SongPracticeTab 내부 임베드용으로 외곽 카드/헤더를 생략하고 격자만 렌더링 */
   embedded?: boolean;
+  /** computePlaybackSequence()에서 DOM 좌표를 측정할 컨테이너 ref */
+  containerRef?: RefObject<HTMLDivElement | null>;
+  /** computePlaybackSequence()로 산출된 재생 순서 (cellIndex 배열) */
+  playbackOrder?: number[];
+  /** 디버그 모드: 각 셀에 시각적 재생 인덱스(.debug-index) 오버레이 표시 */
+  debugMode?: boolean;
   /** 칸 전체(div.jeonggan) 클릭 시: 분할된 음들을 박자에 맞춰 순차 재생 */
   onSelectCell?: (cell: JeongganCell, cellIndex: number) => void;
   /** 분할 칸 내 특정 음 버튼 직접 클릭 시: 클릭한 개별 음만 즉시 재생 */
@@ -113,6 +119,9 @@ export function JeongganboViewer({
   isBeatPlaying = false,
   isCompleted = false,
   embedded = false,
+  containerRef,
+  playbackOrder,
+  debugMode = false,
   onSelectCell,
   onSelectSubNote,
   onSelectNote,
@@ -120,6 +129,24 @@ export function JeongganboViewer({
   const columnRows = score.columnRows ?? score.beatsPerMeasure;
   const columnsPerRow = score.columnsPerRow ?? 4;
   const cellRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  // 재생 순서 배열(cellIndex[]) -> 각 셀의 화면상 재생 순번(0..N-1) 매핑
+  const positionByCellIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    if (playbackOrder && playbackOrder.length === score.cells.length) {
+      playbackOrder.forEach((cellIdx, seqPos) => {
+        map.set(cellIdx, seqPos);
+      });
+    } else {
+      score.cells.forEach((_, idx) => {
+        map.set(idx, idx);
+      });
+    }
+    return map;
+  }, [playbackOrder, score.cells]);
+
+  const activeSeqPosition =
+    activeCellIndex !== null ? (positionByCellIndex.get(activeCellIndex) ?? activeCellIndex) : null;
 
   // 모범 연주·자동 재생 중 활성 정간이 화면 밖으로 벗어나지 않도록 부드러운 자동 스크롤
   useEffect(() => {
@@ -171,9 +198,12 @@ export function JeongganboViewer({
       cell.kind === 'hold' || (tokens.length === 1 && tokens[0] === '-');
     const isPlayable = cell.note !== null;
     const isActive = !isCompleted && activeCellIndex === idx;
+    const cellSeqPosition = positionByCellIndex.get(idx) ?? idx;
     const isPast =
       isCompleted ||
-      (activeCellIndex !== null && idx < activeCellIndex && isPlayable);
+      (activeSeqPosition !== null &&
+        cellSeqPosition < activeSeqPosition &&
+        isPlayable);
     const isSubdivided = tokens.length > 1;
 
     // 현재 칸 내부의 분할 하이라이트 범위 결정 (클릭 시퀀스 우선, 그 다음 자동 재생 beatProgress)
@@ -202,6 +232,8 @@ export function JeongganboViewer({
         ref={(el) => {
           cellRefs.current[idx] = el;
         }}
+        data-cell-index={idx}
+        data-cell-id={cell.id ?? `${score.id}-cell-${idx}`}
         role={isPlayable ? 'button' : undefined}
         tabIndex={isPlayable ? 0 : undefined}
         aria-disabled={!isPlayable}
@@ -212,7 +244,7 @@ export function JeongganboViewer({
             handleCellActivate(cell, idx);
           }
         }}
-        className={`jeonggan relative flex min-h-[78px] w-full flex-col items-center justify-center overflow-hidden rounded-lg border p-1.5 text-center transition-all duration-200 ${
+        className={`jeonggan gangan-cell relative flex min-h-[78px] w-full flex-col items-center justify-center overflow-hidden rounded-lg border p-1.5 text-center transition-all duration-200 ${
           isActive
             ? 'z-10 scale-[1.03] border-emerald-600 bg-emerald-50 shadow-sm ring-2 ring-emerald-500/45'
             : isPast
@@ -224,6 +256,14 @@ export function JeongganboViewer({
                   : 'cursor-default border-amber-800/20 bg-amber-50/30'
         }`}
       >
+        {debugMode && (
+          <span
+            title={`시각적 재생 순번 #${cellSeqPosition + 1} (원본 셀 #${idx + 1})`}
+            className="debug-index pointer-events-none absolute top-1 left-1 z-20 rounded bg-violet-600 px-1.5 py-0.5 font-mono text-[10px] font-black text-white shadow-xs"
+          >
+            #{cellSeqPosition + 1}
+          </span>
+        )}
         {isActive && (
           <span
             aria-hidden="true"
@@ -268,6 +308,7 @@ export function JeongganboViewer({
                   <button
                     key={`${idx}-${tIdx}`}
                     type="button"
+                    data-sub-token={tok}
                     aria-label={`${idx + 1}번 칸 ${tok} 개별 재생`}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -291,6 +332,7 @@ export function JeongganboViewer({
               return (
                 <div
                   key={`${idx}-${tIdx}`}
+                  data-sub-token={tok}
                   className={`flex w-full items-center justify-center rounded transition-all ${
                     isSubdivided ? 'py-0.5' : 'py-1'
                   } ${
@@ -311,6 +353,7 @@ export function JeongganboViewer({
 
   const gridContent = (
     <div
+      ref={containerRef}
       className={`space-y-4 rounded-xl border-2 border-amber-800/30 bg-hanji p-3 ${
         embedded ? 'max-h-[62vh] overflow-y-auto' : ''
       }`}

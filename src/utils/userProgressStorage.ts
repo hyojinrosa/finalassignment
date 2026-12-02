@@ -2,6 +2,7 @@ import {
   isValidHandSizeOption,
   type HandSizeOption,
 } from '../constants/handSize';
+import type { PlaybackOrderMode } from './playbackSequence';
 
 export interface UserProgressData {
   userName: string;
@@ -12,6 +13,7 @@ export interface UserProgressData {
   learningXp: number;
   earnedStickers: string[];
   handSize: HandSizeOption;
+  playbackOrderMode: PlaybackOrderMode;
   updatedAt: number;
 }
 
@@ -64,6 +66,8 @@ const DEFAULT_PROGRESS: UserProgressData = {
   recentBadges: [],
   learningXp: 0,
   earnedStickers: [],
+  handSize: 'default',
+  playbackOrderMode: 'visualRowMajor',
   updatedAt: 0,
 };
 
@@ -102,6 +106,14 @@ export function loadUserProgress(): UserProgressData {
       earnedStickers: Array.isArray(parsed.earnedStickers)
         ? parsed.earnedStickers
         : [],
+      handSize: isValidHandSizeOption(parsed.handSize)
+        ? parsed.handSize
+        : 'default',
+      playbackOrderMode:
+        parsed.playbackOrderMode === 'dataDriven' ||
+        parsed.playbackOrderMode === 'visualRowMajor'
+          ? parsed.playbackOrderMode
+          : 'visualRowMajor',
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
     };
   } catch {
@@ -138,6 +150,26 @@ export function saveUserName(
   return persistProgress({
     ...current,
     userName: name.trim(),
+  });
+}
+
+export function saveHandSizePreference(
+  current: UserProgressData,
+  handSize: HandSizeOption,
+): UserProgressData {
+  return persistProgress({
+    ...current,
+    handSize,
+  });
+}
+
+export function savePlaybackOrderMode(
+  current: UserProgressData,
+  playbackOrderMode: PlaybackOrderMode,
+): UserProgressData {
+  return persistProgress({
+    ...current,
+    playbackOrderMode,
   });
 }
 
