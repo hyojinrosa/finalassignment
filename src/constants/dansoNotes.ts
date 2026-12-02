@@ -1,4 +1,9 @@
-import type { DansoNote, DansoYulmyeong, HoleStates } from '../types/danso';
+import type {
+  DansoNote,
+  DansoScoreYulmyeong,
+  DansoYulmyeong,
+  HoleStates,
+} from '../types/danso';
 
 export const DANSO_HOLE_LABELS = [
   '제1공 (뒤 · 왼손 엄지)',
@@ -10,11 +15,11 @@ export const DANSO_HOLE_LABELS = [
 
 /**
  * 초등학교·산조 단소 표준 기본 5음 하드코딩 매핑:
- * - 중(仲): Ab4 (415.30 Hz) / 역취 Ab5 (830.60 Hz)
- * - 임(林): Bb4 (466.16 Hz) / 역취 Bb5 (932.32 Hz)
- * - 무(無): Db5 (554.37 Hz) / 역취 Db6 (1108.74 Hz)
- * - 황(潢): Eb5 (622.25 Hz) / 역취 Eb6 (1244.50 Hz)
- * - 태(汰): F5  (698.46 Hz) / 역취 F6  (1396.92 Hz)
+ * - 중(仲): Ab4 (415.30 Hz) / 청중(氵仲·역취) Ab5 (830.60 Hz)
+ * - 임(林): Bb4 (466.16 Hz) / 청임(氵林·역취) Bb5 (932.32 Hz)
+ * - 무(無): Db5 (554.37 Hz) / 청무(氵無·역취) Db6 (1108.74 Hz)
+ * - 황(潢): Eb5 (622.25 Hz) / 청황(氵潢·역취) Eb6 (1244.50 Hz)
+ * - 태(汰): F5  (698.46 Hz) / 청태(氵汰·역취) F6  (1396.92 Hz)
  */
 export const DANSO_EXACT_PITCHES: Record<
   DansoYulmyeong,
@@ -27,22 +32,40 @@ export const DANSO_EXACT_PITCHES: Record<
   태: { pyeongNote: 'F5', yeokNote: 'F6', baseHz: 698.46 },
 };
 
+export function isCheongseongYulmyeong(
+  yulmyeong: DansoScoreYulmyeong,
+): boolean {
+  return yulmyeong.startsWith('청');
+}
+
+export function getBaseYulmyeong(
+  yulmyeong: DansoScoreYulmyeong,
+): DansoYulmyeong {
+  return (
+    isCheongseongYulmyeong(yulmyeong) ? yulmyeong.slice(1) : yulmyeong
+  ) as DansoYulmyeong;
+}
+
 export function getDansoFrequencyHz(
-  yulmyeong: DansoYulmyeong,
+  yulmyeong: DansoScoreYulmyeong,
   isYeokchwi = false,
 ): number {
-  const base = DANSO_EXACT_PITCHES[yulmyeong].baseHz;
-  // 역취: 정확히 1옥타브(12반음, 2배 주파수) 상승
-  return isYeokchwi ? Number((base * Math.pow(2, 12 / 12)).toFixed(2)) : base;
+  const baseId = getBaseYulmyeong(yulmyeong);
+  const highOctave = isCheongseongYulmyeong(yulmyeong) || isYeokchwi;
+  const base = DANSO_EXACT_PITCHES[baseId].baseHz;
+  // 청성 또는 역취: 정확히 1옥타브(12반음, 2배 주파수) 상승
+  return highOctave ? Number((base * Math.pow(2, 12 / 12)).toFixed(2)) : base;
 }
 
 export function getDansoWesternLabel(
-  yulmyeong: DansoYulmyeong,
+  yulmyeong: DansoScoreYulmyeong,
   isYeokchwi = false,
 ): string {
-  return isYeokchwi
-    ? DANSO_EXACT_PITCHES[yulmyeong].yeokNote
-    : DANSO_EXACT_PITCHES[yulmyeong].pyeongNote;
+  const baseId = getBaseYulmyeong(yulmyeong);
+  const highOctave = isCheongseongYulmyeong(yulmyeong) || isYeokchwi;
+  return highOctave
+    ? DANSO_EXACT_PITCHES[baseId].yeokNote
+    : DANSO_EXACT_PITCHES[baseId].pyeongNote;
 }
 
 export const DANSO_NOTES: DansoNote[] = [
@@ -54,7 +77,8 @@ export const DANSO_NOTES: DansoNote[] = [
     solfege: '솔#',
     frequencyHz: DANSO_EXACT_PITCHES['중'].baseHz,
     holes: [true, true, true, true, false],
-    description: '제1공부터 제4공까지 모두 막고 부드럽게 부는 가장 낮은 기본음(A♭4 · 솔#)입니다.',
+    description:
+      '제1공부터 제4공까지 모두 막고 부드럽게 부는 가장 낮은 기본음(A♭4 · 솔#)입니다.',
   },
   {
     id: '임',
@@ -64,7 +88,8 @@ export const DANSO_NOTES: DansoNote[] = [
     solfege: '라#',
     frequencyHz: DANSO_EXACT_PITCHES['임'].baseHz,
     holes: [true, true, true, false, false],
-    description: '제4공(오른손 중지)만 열고 제1·2·3공을 막아 B♭4(라#)음을 냅니다.',
+    description:
+      '제4공(오른손 중지)만 열고 제1·2·3공을 막아 B♭4(라#)음을 냅니다.',
   },
   {
     id: '무',
@@ -74,7 +99,8 @@ export const DANSO_NOTES: DansoNote[] = [
     solfege: '도#',
     frequencyHz: DANSO_EXACT_PITCHES['무'].baseHz,
     holes: [true, true, false, false, false],
-    description: '제1공(왼손 엄지)과 제2공(왼손 검지)만 막고 D♭5(도#)음을 냅니다.',
+    description:
+      '제1공(왼손 엄지)과 제2공(왼손 검지)만 막고 D♭5(도#)음을 냅니다.',
   },
   {
     id: '황',
@@ -84,7 +110,8 @@ export const DANSO_NOTES: DansoNote[] = [
     solfege: '레#',
     frequencyHz: DANSO_EXACT_PITCHES['황'].baseHz,
     holes: [true, false, false, false, false],
-    description: '뒤쪽 제1공(왼손 엄지)만 막고 앞 구멍을 모두 열어 E♭5(레#)음을 냅니다.',
+    description:
+      '뒤쪽 제1공(왼손 엄지)만 막고 앞 구멍을 모두 열어 E♭5(레#)음을 냅니다.',
   },
   {
     id: '태',
@@ -94,7 +121,8 @@ export const DANSO_NOTES: DansoNote[] = [
     solfege: '파',
     frequencyHz: DANSO_EXACT_PITCHES['태'].baseHz,
     holes: [false, false, false, false, false],
-    description: '모든 지공을 연 상태에서 안정적으로 파지해 F5(파)음을 냅니다.',
+    description:
+      '모든 지공을 연 상태에서 안정적으로 파지해 F5(파)음을 냅니다.',
   },
 ];
 
@@ -103,6 +131,45 @@ export const DANSO_NOTE_MAP: Record<DansoYulmyeong, DansoNote> =
     DansoYulmyeong,
     DansoNote
   >;
+
+export interface ScoreNoteMeta {
+  id: DansoScoreYulmyeong;
+  baseId: DansoYulmyeong;
+  isCheongseong: boolean;
+  hanja: string;
+  koreanName: string;
+  westernNote: string;
+  solfege: string;
+  frequencyHz: number;
+  holes: HoleStates;
+  breathTip: string;
+}
+
+/**
+ * 기본 율명(중·임·무·황·태)과 청성(청중·청임·청무·청황·청태)의 메타 정보를 반환합니다.
+ */
+export function getScoreNoteMeta(
+  yulmyeong: DansoScoreYulmyeong,
+): ScoreNoteMeta {
+  const baseId = getBaseYulmyeong(yulmyeong);
+  const baseNote = DANSO_NOTE_MAP[baseId];
+  const isCheongseong = isCheongseongYulmyeong(yulmyeong);
+
+  return {
+    id: yulmyeong,
+    baseId,
+    isCheongseong,
+    hanja: baseNote.hanja,
+    koreanName: isCheongseong ? `청${baseNote.koreanName}` : baseNote.koreanName,
+    westernNote: getDansoWesternLabel(yulmyeong),
+    solfege: baseNote.solfege,
+    frequencyHz: getDansoFrequencyHz(yulmyeong),
+    holes: baseNote.holes,
+    breathTip: isCheongseong
+      ? '청성(氵·높은음): 운지는 같고 입김을 가늘고 세게 부세요!'
+      : '평취(기본음): 입김을 편안하고 고르게 부세요.',
+  };
+}
 
 /**
  * 현재 막힌 지공 상태 배열과 일치하는 단소 율명을 찾습니다.

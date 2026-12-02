@@ -18,6 +18,7 @@ import {
   getPrimaryBadge,
   type UserProgressData,
 } from '../../utils/userProgressStorage';
+import { FullscreenButton } from '../common/FullscreenButton';
 
 interface HomeMenuScreenProps {
   progress: UserProgressData;
@@ -131,14 +132,17 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onEditName}
-            className="inline-flex items-center gap-1.5 rounded-2xl border border-amber-300 bg-white/90 px-4 py-2 text-xs font-bold text-stone-700 shadow-xs transition-colors hover:bg-white"
-          >
-            <Edit3 className="h-3.5 w-3.5 text-amber-600" />
-            이름 변경
-          </button>
+          <div className="flex items-center gap-2">
+            <FullscreenButton compact className="rounded-2xl" />
+            <button
+              type="button"
+              onClick={onEditName}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-amber-300 bg-white/90 px-4 py-2 text-xs font-bold text-stone-700 shadow-xs transition-colors hover:bg-white"
+            >
+              <Edit3 className="h-3.5 w-3.5 text-amber-600" />
+              이름 변경
+            </button>
+          </div>
         </div>
       </section>
 

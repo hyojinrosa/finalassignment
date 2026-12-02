@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Award, Camera, Mic, Settings, Sparkles } from 'lucide-react';
 import type { MilestoneBadge } from '../../utils/userProgressStorage';
+import { FullscreenButton } from '../common/FullscreenButton';
 
 interface HeaderProps {
   userName?: string;
@@ -68,26 +69,26 @@ export function Header({
           )}
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              isCameraActive
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-stone-200 bg-stone-50 text-stone-500'
-            }`}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${isCameraActive
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : 'border-stone-200 bg-stone-50 text-stone-500'
+              }`}
           >
             <Camera className="h-3.5 w-3.5" />
             <span>{isCameraActive ? '웹캠 연결됨' : '웹캠 대기'}</span>
           </span>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              isMicActive
-                ? 'border-amber-200 bg-amber-50 text-amber-700'
-                : 'border-stone-200 bg-stone-50 text-stone-500'
-            }`}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${isMicActive
+              ? 'border-amber-200 bg-amber-50 text-amber-700'
+              : 'border-stone-200 bg-stone-50 text-stone-500'
+              }`}
           >
             <Mic className="h-3.5 w-3.5" />
             <span>{isMicActive ? '마이크 분석 중' : '마이크 대기'}</span>
           </span>
+
+          <FullscreenButton compact className="rounded-full" />
 
           <button
             type="button"

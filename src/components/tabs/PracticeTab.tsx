@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Mic, MicOff } from 'lucide-react';
-import { DANSO_NOTES } from '../../constants/dansoNotes';
+import {
+  DANSO_NOTES,
+  getBaseYulmyeong,
+  getDansoFrequencyHz,
+} from '../../constants/dansoNotes';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
-import type { DansoYulmyeong, HoleStates } from '../../types/danso';
+import type {
+  DansoScoreYulmyeong,
+  DansoYulmyeong,
+  HoleStates,
+} from '../../types/danso';
 import { matchNoteByHoles } from '../../utils/fingeringDetection';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
+import { FullscreenButton } from '../common/FullscreenButton';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { ScoreViewer } from '../score/ScoreViewer';
 
@@ -80,14 +89,11 @@ export function PracticeTab({
       ? targetNote.id
       : pitchMatchedNote?.id ?? fingeringMatchedNote?.id ?? null;
 
-  const handlePreviewNote = useCallback((noteId: DansoYulmyeong) => {
-    const meta = DANSO_NOTES.find((n) => n.id === noteId);
-    if (meta) {
-      void previewSynthRef.current?.playSample({
-        frequencyHz: meta.frequencyHz,
-        durationSec: 0.65,
-      });
-    }
+  const handlePreviewNote = useCallback((noteId: DansoScoreYulmyeong) => {
+    void previewSynthRef.current?.playSample({
+      frequencyHz: getDansoFrequencyHz(noteId),
+      durationSec: 0.65,
+    });
   }, []);
 
   return (
@@ -105,7 +111,10 @@ export function PracticeTab({
         <div className="flex flex-col gap-5 lg:col-span-5">
           <div className="relative rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-stone-900">목표 율명 선택</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-bold text-stone-900">목표 율명 선택</h3>
+                <FullscreenButton compact />
+              </div>
 
               {/* 단소 요정 운지법 가이드 (정확히 짚으면 반짝임 + 하트 이펙트) */}
               <div className="relative flex items-center gap-2">
@@ -289,7 +298,7 @@ export function PracticeTab({
       <ScoreViewer
         inputMode="real"
         liveMatchedNote={liveScoreMatchedNote}
-        onTargetNoteChange={setTargetNoteId}
+        onTargetNoteChange={(note) => setTargetNoteId(getBaseYulmyeong(note))}
         onPreviewNote={handlePreviewNote}
         onSongComplete={onSongComplete}
       />

@@ -1,13 +1,17 @@
-import { DANSO_NOTE_MAP } from '../../constants/dansoNotes';
+import {
+  getBaseYulmyeong,
+  getScoreNoteMeta,
+  isCheongseongYulmyeong,
+} from '../../constants/dansoNotes';
 import type { DansoScore } from '../../constants/dansoScores';
-import type { DansoYulmyeong } from '../../types/danso';
+import type { DansoScoreYulmyeong, DansoYulmyeong } from '../../types/danso';
 
 interface StaffScoreViewProps {
   score: DansoScore;
   activeCellIndex: number | null;
   beatProgress?: number;
   completedUpTo?: number;
-  onSelectNote?: (yulmyeong: DansoYulmyeong, cellIndex: number) => void;
+  onSelectNote?: (yulmyeong: DansoScoreYulmyeong, cellIndex: number) => void;
 }
 
 const STAFF_Y_MAP: Record<
@@ -29,7 +33,7 @@ const COL_WIDTH = 72;
 
 /**
  * 일반 오선보 SVG 뷰어:
- * 각 음표 위에 국악 율명(중·임·무·황·태)을 표시하고 duration >= 2박은 2분음표 형태로 표현합니다.
+ * 각 음표 위에 국악 율명(중·임·무·황·태 및 청성)을 표시하고 duration >= 2박은 2분음표 형태로 표현합니다.
  */
 export function StaffScoreView({
   score,
@@ -99,20 +103,25 @@ export function StaffScoreView({
                         fontWeight={700}
                         fill="#a8a29e"
                       >
-                        쉼
+                        {cell.kind === 'rest' ? '△ 쉼' : '—'}
                       </text>
                     </g>
                   );
                 }
 
-                const pos = STAFF_Y_MAP[cell.note];
-                const meta = DANSO_NOTE_MAP[cell.note];
+                const baseId = getBaseYulmyeong(cell.note);
+                const isCheong = isCheongseongYulmyeong(cell.note);
+                const basePos = STAFF_Y_MAP[baseId];
+                const noteY = isCheong ? Math.max(28, basePos.y - 18) : basePos.y;
+                const meta = getScoreNoteMeta(cell.note);
                 const isHalfNote = cell.duration >= 2;
                 const noteColor = isActive
                   ? '#059669'
                   : isCompleted
                     ? '#486336'
-                    : '#1c1917';
+                    : isCheong
+                      ? '#0284c7'
+                      : '#1c1917';
 
                 return (
                   <g
@@ -146,19 +155,25 @@ export function StaffScoreView({
                     {/* 음표 위 국악 율명 */}
                     <text
                       x={cx}
-                      y={24}
+                      y={22}
                       textAnchor="middle"
-                      fontSize={16}
+                      fontSize={isCheong ? 13 : 15}
                       fontWeight={900}
-                      fill={isActive ? '#047857' : '#394f2b'}
+                      fill={
+                        isActive
+                          ? '#047857'
+                          : isCheong
+                            ? '#0369a1'
+                            : '#394f2b'
+                      }
                     >
                       {cell.note}
                     </text>
 
-                    {pos.hasFlat && (
+                    {basePos.hasFlat && (
                       <text
                         x={cx - 14}
-                        y={pos.y + 5}
+                        y={noteY + 5}
                         fontSize={14}
                         fontWeight={700}
                         fill={noteColor}
@@ -167,13 +182,13 @@ export function StaffScoreView({
                       </text>
                     )}
 
-                    {/* 음표 머리 (2박 이상은 속이 빈 2분음표 형태) */}
+                    {/* 음표 머리 */}
                     <ellipse
                       cx={cx}
-                      cy={pos.y}
+                      cy={noteY}
                       rx={7.2}
                       ry={5.2}
-                      transform={`rotate(-18 ${cx} ${pos.y})`}
+                      transform={`rotate(-18 ${cx} ${noteY})`}
                       fill={isHalfNote ? '#ffffff' : noteColor}
                       stroke={noteColor}
                       strokeWidth={isHalfNote ? 2 : 0}
@@ -181,10 +196,10 @@ export function StaffScoreView({
 
                     {/* 음표 기둥 */}
                     <line
-                      x1={pos.stemDown ? cx - 6 : cx + 6}
-                      y1={pos.y}
-                      x2={pos.stemDown ? cx - 6 : cx + 6}
-                      y2={pos.stemDown ? pos.y + 26 : pos.y - 26}
+                      x1={basePos.stemDown ? cx - 6 : cx + 6}
+                      y1={noteY}
+                      x2={basePos.stemDown ? cx - 6 : cx + 6}
+                      y2={basePos.stemDown ? noteY + 26 : noteY - 26}
                       stroke={noteColor}
                       strokeWidth={1.8}
                     />

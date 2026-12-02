@@ -24,7 +24,7 @@ export function MainLayout({
 }: MainLayoutProps) {
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-br from-rose-50/60 via-amber-50/50 to-sky-50/70 text-stone-900">
-      <div className="sticky top-0 z-30">
+      <div className="sticky top-0 z-40">
         <Header
           userName={userName}
           primaryBadge={primaryBadge}

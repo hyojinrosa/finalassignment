@@ -7,6 +7,7 @@ import {
   getDansoWesternLabel,
 } from '../../constants/dansoNotes';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
+import { FullscreenButton } from '../common/FullscreenButton';
 import { DansoAnatomyViewer } from '../learning/DansoAnatomyViewer';
 import { GugakStoryGallery } from '../learning/GugakStoryGallery';
 
@@ -213,7 +214,7 @@ export function LearningTab({
             </h3>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-700">
               {displayWestern} ({displayFreq.toFixed(2)} Hz)
             </span>
@@ -225,6 +226,7 @@ export function LearningTab({
               <Volume2 className="h-3.5 w-3.5" />
               음 듣기
             </button>
+            <FullscreenButton compact className="rounded-full" />
           </div>
         </div>
 

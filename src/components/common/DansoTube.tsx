@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, TouchEvent } from 'react';
 import { DANSO_HOLE_LABELS } from '../../constants/dansoNotes';
 import type { HoleStates } from '../../types/danso';
 
@@ -19,7 +19,7 @@ export const DEFAULT_DANSO_POSITIONS: readonly DansoHolePosition[] = [
 
 interface DansoTubeProps {
   holes: HoleStates;
-  size?: 'sm' | 'lg';
+  size?: 'sm' | 'lg' | 'zoom';
   isBlowing?: boolean;
   showBreathFlow?: boolean;
   showBackLabel?: boolean;
@@ -27,12 +27,15 @@ interface DansoTubeProps {
   showChilseong?: boolean;
   holePositions?: readonly DansoHolePosition[];
   onToggleHole?: (index: number) => void;
+  onHoleTouchStart?: (index: number, e: TouchEvent<HTMLButtonElement>) => void;
+  onHoleTouchEnd?: (index: number, e: TouchEvent<HTMLButtonElement>) => void;
   /** 추가 오버레이(예: 해부도 핫스팟 버튼) */
   children?: ReactNode;
 }
 
 /**
  * 3D 대나무 질감, U자형 입체 취구, 3단 마디, 5지공(+선택적 칠성공)을 공유 렌더링하는 공용 단소 그래픽.
+ * 태블릿 다중 터치 환경에 맞춰 touch-action: none 및 zoom(vh 반응형) 크기를 지원합니다.
  */
 export function DansoTube({
   holes,
@@ -44,19 +47,36 @@ export function DansoTube({
   showChilseong = false,
   holePositions = DEFAULT_DANSO_POSITIONS,
   onToggleHole,
+  onHoleTouchStart,
+  onHoleTouchEnd,
   children,
 }: DansoTubeProps) {
   const isSmall = size === 'sm';
+  const isZoom = size === 'zoom';
   const nodePositions = isSmall ? [28, 58, 88] : [26, 55.5, 86];
+  const isInteractive = Boolean(
+    onToggleHole || onHoleTouchStart || onHoleTouchEnd,
+  );
+
+  const bodySizeClass = isSmall
+    ? 'h-64 w-11 rounded-t-lg rounded-b-2xl shadow-[inset_2px_0_5px_rgba(255,251,230,0.5),inset_-4px_0_8px_rgba(69,39,8,0.4)]'
+    : isZoom
+      ? 'h-[64vh] min-h-[460px] max-h-[820px] w-24 sm:w-28 rounded-t-[16px] rounded-b-[36px] shadow-[inset_6px_0_12px_rgba(255,251,230,0.6),inset_-9px_0_18px_rgba(69,39,8,0.48),0_18px_36px_rgba(68,42,10,0.24)]'
+      : 'h-[440px] w-16 rounded-t-[11px] rounded-b-[26px] shadow-[inset_4px_0_9px_rgba(255,251,230,0.6),inset_-7px_0_14px_rgba(69,39,8,0.48),0_14px_30px_rgba(68,42,10,0.22)]';
+
+  const holeSizeClass = isSmall
+    ? 'h-4.5 w-4.5'
+    : isZoom
+      ? 'h-10 w-10 sm:h-11 sm:w-11'
+      : 'h-6 w-6';
 
   return (
     <div
-      className={`relative border border-amber-950/40 ${
-        isSmall
-          ? 'h-64 w-11 rounded-t-lg rounded-b-2xl shadow-[inset_2px_0_5px_rgba(255,251,230,0.5),inset_-4px_0_8px_rgba(69,39,8,0.4)]'
-          : 'h-[440px] w-16 rounded-t-[11px] rounded-b-[26px] shadow-[inset_4px_0_9px_rgba(255,251,230,0.6),inset_-7px_0_14px_rgba(69,39,8,0.48),0_14px_30px_rgba(68,42,10,0.22)]'
-      }`}
+      className={`relative touch-none select-none border border-amber-950/40 ${bodySizeClass}`}
       style={{
+        touchAction: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
         background:
           'linear-gradient(90deg, #8b5e1b 0%, #c89b44 18%, #f1da9a 42%, #dfbc68 68%, #9f7024 92%, #6d4710 100%)',
       }}
@@ -67,7 +87,9 @@ export function DansoTube({
         className={`pointer-events-none absolute inset-0 opacity-25 ${
           isSmall
             ? 'rounded-t-lg rounded-b-2xl'
-            : 'rounded-t-[11px] rounded-b-[26px]'
+            : isZoom
+              ? 'rounded-t-[16px] rounded-b-[36px]'
+              : 'rounded-t-[11px] rounded-b-[26px]'
         }`}
         style={{
           backgroundImage:
@@ -87,7 +109,7 @@ export function DansoTube({
       <div
         title="취구 (U자 입김 홈)"
         className={`absolute -top-0.5 left-1/2 z-10 -translate-x-1/2 rounded-b-full border-x-2 border-b-2 transition-all ${
-          isSmall ? 'h-3.5 w-6' : 'h-6 w-8'
+          isSmall ? 'h-3.5 w-6' : isZoom ? 'h-8 w-12' : 'h-6 w-8'
         } ${
           isBlowing
             ? 'border-sky-300 bg-gradient-to-b from-sky-900 via-sky-700 to-sky-500 shadow-[inset_0_4px_8px_rgba(0,0,0,0.75),0_0_14px_rgba(56,189,248,0.65)]'
@@ -120,12 +142,10 @@ export function DansoTube({
         </div>
       ))}
 
-      {/* 제1공~제5공 지공 */}
+      {/* 제1공~제5공 지공 (다중 터치 최적화) */}
       {holePositions.map((hole) => {
         const isClosed = holes[hole.index];
-        const holeAppearance = `rounded-full border-2 transition-all duration-150 ${
-          isSmall ? 'h-4.5 w-4.5' : 'h-6 w-6'
-        } ${
+        const holeAppearance = `touch-none select-none rounded-full border-2 transition-all duration-100 ${holeSizeClass} ${
           isClosed
             ? 'scale-110 border-emerald-900 bg-gradient-to-br from-emerald-400 via-emerald-500 to-emerald-700 shadow-[inset_0_2px_4px_rgba(255,255,255,0.45),0_3px_7px_rgba(6,78,59,0.55)] ring-4 ring-emerald-400/35'
             : 'border-amber-950/75 bg-gradient-to-b from-stone-950 via-stone-900 to-stone-700 shadow-[inset_0_3px_6px_rgba(0,0,0,0.95)]'
@@ -138,16 +158,36 @@ export function DansoTube({
             className="absolute left-1/2 z-10 -translate-x-1/2 -translate-y-1/2"
           >
             {showBackLabel && hole.isBack && (
-              <span className="pointer-events-none absolute top-1/2 -left-11 -translate-y-1/2 rounded bg-stone-800/90 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
+              <span
+                className={`pointer-events-none absolute top-1/2 -translate-y-1/2 rounded bg-stone-800/90 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs ${
+                  isZoom ? '-left-14' : '-left-11'
+                }`}
+              >
                 뒤·1공
               </span>
             )}
 
-            {onToggleHole ? (
+            {isInteractive ? (
               <button
                 type="button"
                 aria-label={hole.label}
-                onClick={() => onToggleHole(hole.index)}
+                style={{ touchAction: 'none' }}
+                onTouchStart={
+                  onHoleTouchStart
+                    ? (e) => onHoleTouchStart(hole.index, e)
+                    : undefined
+                }
+                onTouchEnd={
+                  onHoleTouchEnd
+                    ? (e) => onHoleTouchEnd(hole.index, e)
+                    : undefined
+                }
+                onTouchCancel={
+                  onHoleTouchEnd
+                    ? (e) => onHoleTouchEnd(hole.index, e)
+                    : undefined
+                }
+                onClick={onToggleHole ? () => onToggleHole(hole.index) : undefined}
                 className={`flex items-center justify-center ${holeAppearance}`}
               />
             ) : (
@@ -155,7 +195,11 @@ export function DansoTube({
             )}
 
             {showFrontLabels && !hole.isBack && (
-              <span className="pointer-events-none absolute top-1/2 left-9 -translate-y-1/2 whitespace-nowrap text-[10px] font-bold text-stone-600">
+              <span
+                className={`pointer-events-none absolute top-1/2 -translate-y-1/2 whitespace-nowrap font-bold text-stone-600 ${
+                  isZoom ? 'left-13 text-xs' : 'left-9 text-[10px]'
+                }`}
+              >
                 {hole.index + 1}공
               </span>
             )}

@@ -22,7 +22,7 @@ export function LivePitchFooter({ audioPitch }: LivePitchFooterProps) {
   return (
     <section
       aria-label="실시간 음높이 및 율명 모니터"
-      className="sticky bottom-0 z-30 border-t border-stone-200 bg-white/95 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] backdrop-blur-md"
+      className="sticky bottom-0 z-40 border-t border-stone-200 bg-white/95 shadow-[0_-4px_20px_rgba(0,0,0,0.06)] backdrop-blur-md"
     >
       <div className="mx-auto flex max-w-7xl flex-col gap-3 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
         {/* 왼쪽: 마이크 컨트롤 & 주파수 */}

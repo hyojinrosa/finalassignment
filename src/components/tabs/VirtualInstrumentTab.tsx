@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, Wind } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type TouchEvent,
+} from 'react';
+import { Volume2, Wind, ZoomIn, ZoomOut } from 'lucide-react';
 import {
   DANSO_HOLE_LABELS,
-  DANSO_NOTE_MAP,
   getDansoFrequencyHz,
   getDansoWesternLabel,
   matchNoteByHoles,
 } from '../../constants/dansoNotes';
-import type { DansoYulmyeong, HoleStates } from '../../types/danso';
+import type {
+  DansoScoreYulmyeong,
+  DansoYulmyeong,
+  HoleStates,
+} from '../../types/danso';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { DansoTube, type DansoHolePosition } from '../common/DansoTube';
+import { FullscreenButton } from '../common/FullscreenButton';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { ScoreViewer, type PracticePulse } from '../score/ScoreViewer';
 
@@ -32,9 +42,16 @@ interface VirtualInstrumentTabProps {
 export function VirtualInstrumentTab({
   onSongComplete,
 }: VirtualInstrumentTabProps) {
-  const [holes, setHoles] = useState<HoleStates>([true, true, true, true, false]);
+  const [holes, setHoles] = useState<HoleStates>([
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
   const [isBlowing, setIsBlowing] = useState(false);
   const [isYeokchwi, setIsYeokchwi] = useState(false);
+  const [isZoomed, setIsZoomed] = useState(true);
   const [breathBrightness, setBreathBrightness] = useState(0.55);
   const [vibratoDepth, setVibratoDepth] = useState(0.16);
   const [playOnHoleTouch, setPlayOnHoleTouch] = useState(true);
@@ -42,6 +59,18 @@ export function VirtualInstrumentTab({
 
   const engineRef = useRef<ToneDansoEngine | null>(null);
   const pulseSeqRef = useRef(0);
+  const holesRef = useRef<HoleStates>(holes);
+  // 멀티터치 시 여러 손가락 ID를 각 지공별로 독립 추적 (동시 다중 지공 막기 지원)
+  const activeTouchesByHoleRef = useRef<Array<Set<number>>>([
+    new Set(),
+    new Set(),
+    new Set(),
+    new Set(),
+    new Set(),
+  ]);
+  const lastTouchAtRef = useRef(0);
+
+  holesRef.current = holes;
 
   const matchedNote = matchNoteByHoles(holes);
 
@@ -85,31 +114,93 @@ export function VirtualInstrumentTab({
     });
   }, []);
 
-  const toggleHole = (index: number) => {
-    const nextHoles = [...holes] as HoleStates;
-    nextHoles[index] = !nextHoles[index];
-    setHoles(nextHoles);
+  const applyHoleUpdates = useCallback(
+    (nextHoles: HoleStates) => {
+      holesRef.current = nextHoles;
+      setHoles(nextHoles);
 
-    const nextMatched = matchNoteByHoles(nextHoles);
-    const nextFreq = nextMatched
-      ? getDansoFrequencyHz(nextMatched.id, isYeokchwi)
-      : isYeokchwi
-        ? 880
-        : 440;
+      const nextMatched = matchNoteByHoles(nextHoles);
+      const nextFreq = nextMatched
+        ? getDansoFrequencyHz(nextMatched.id, isYeokchwi)
+        : isYeokchwi
+          ? 880
+          : 440;
 
-    if (nextMatched) {
-      emitVirtualPulse(nextMatched.id);
-    }
+      if (nextMatched) {
+        emitVirtualPulse(nextMatched.id);
+      }
 
-    if (playOnHoleTouch && !isBlowing) {
-      void engineRef.current?.playSample({
-        frequencyHz: nextFreq,
-        breathAmount: breathBrightness,
-        vibratoDepth,
-        durationSec: 0.75,
-      });
-    }
-  };
+      if (playOnHoleTouch && !isBlowing) {
+        void engineRef.current?.playSample({
+          frequencyHz: nextFreq,
+          breathAmount: breathBrightness,
+          vibratoDepth,
+          durationSec: 0.75,
+        });
+      }
+    },
+    [
+      breathBrightness,
+      emitVirtualPulse,
+      isBlowing,
+      isYeokchwi,
+      playOnHoleTouch,
+      vibratoDepth,
+    ],
+  );
+
+  // 마우스 클릭 토글 (터치 직후 합성 클릭 중복 방지)
+  const toggleHole = useCallback(
+    (index: number) => {
+      if (performance.now() - lastTouchAtRef.current < 450) {
+        return;
+      }
+      const nextHoles = [...holesRef.current] as HoleStates;
+      nextHoles[index] = !nextHoles[index];
+      applyHoleUpdates(nextHoles);
+    },
+    [applyHoleUpdates],
+  );
+
+  // 태블릿 멀티터치 시작: 손가락이 닿은 지공들을 즉시 막음(true)으로 전환
+  const handleHoleTouchStart = useCallback(
+    (index: number, e: TouchEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      lastTouchAtRef.current = performance.now();
+
+      const set = activeTouchesByHoleRef.current[index];
+      for (let i = 0; i < e.changedTouches.length; i += 1) {
+        set.add(e.changedTouches[i].identifier);
+      }
+
+      if (!holesRef.current[index]) {
+        const nextHoles = [...holesRef.current] as HoleStates;
+        nextHoles[index] = true;
+        applyHoleUpdates(nextHoles);
+      }
+    },
+    [applyHoleUpdates],
+  );
+
+  // 태블릿 멀티터치 해제: 해당 지공의 손가락이 모두 떼어지면 열림(false)으로 전환
+  const handleHoleTouchEnd = useCallback(
+    (index: number, e: TouchEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      lastTouchAtRef.current = performance.now();
+
+      const set = activeTouchesByHoleRef.current[index];
+      for (let i = 0; i < e.changedTouches.length; i += 1) {
+        set.delete(e.changedTouches[i].identifier);
+      }
+
+      if (set.size === 0 && holesRef.current[index]) {
+        const nextHoles = [...holesRef.current] as HoleStates;
+        nextHoles[index] = false;
+        applyHoleUpdates(nextHoles);
+      }
+    },
+    [applyHoleUpdates],
+  );
 
   const handlePlayOnce = () => {
     setIsBlowing(false);
@@ -122,7 +213,7 @@ export function VirtualInstrumentTab({
     });
   };
 
-  const handleStartBlow = () => {
+  const handleStartBlow = useCallback(() => {
     setIsBlowing(true);
     emitVirtualPulse(matchedNote?.id);
     void engineRef.current?.startHold({
@@ -130,20 +221,17 @@ export function VirtualInstrumentTab({
       breathAmount: breathBrightness,
       vibratoDepth,
     });
-  };
+  }, [activeFreq, breathBrightness, emitVirtualPulse, matchedNote?.id, vibratoDepth]);
 
-  const handleStopBlow = () => {
-    if (!isBlowing) return;
+  const handleStopBlow = useCallback(() => {
     setIsBlowing(false);
     engineRef.current?.stopHold();
-  };
+  }, []);
 
   const handlePreviewNote = useCallback(
-    (noteId: DansoYulmyeong) => {
-      const meta = DANSO_NOTE_MAP[noteId];
-      if (!meta) return;
+    (noteId: DansoScoreYulmyeong) => {
       void engineRef.current?.playSample({
-        frequencyHz: getDansoFrequencyHz(meta.id, isYeokchwi),
+        frequencyHz: getDansoFrequencyHz(noteId, isYeokchwi),
         breathAmount: breathBrightness,
         vibratoDepth,
         durationSec: 0.7,
@@ -154,27 +242,45 @@ export function VirtualInstrumentTab({
 
   return (
     <div className="space-y-6">
-      <section className="mx-auto max-w-5xl rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
+      <section className="mx-auto flex max-w-6xl flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
           <div>
             <h2 className="text-base font-bold text-stone-900">
               가상 단소 연주 (Tone.js 샘플 엔진 · 실물 지공 비율)
             </h2>
             <p className="text-xs text-stone-500">
-              실제 단소(40cm)의 지공 간격(45% · 51% · 61% · 71% · 81%)과 구멍
-              크기 비율을 적용했습니다. 구멍을 터치하면 아래 악보 뷰어와 연동되어
-              소리가 납니다.
+              화면 높이에 맞춰 크게 확대해 두고, 태블릿에서는 여러 손가락으로 동시에 지공을 짚어 연주할 수 있습니다.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onPointerDown={handleStartBlow}
-              onPointerUp={handleStopBlow}
-              onPointerLeave={handleStopBlow}
-              onPointerCancel={handleStopBlow}
-              className={`inline-flex select-none items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors ${
+              style={{ touchAction: 'none' }}
+              onTouchStart={(e) => {
+                e.preventDefault();
+                lastTouchAtRef.current = performance.now();
+                handleStartBlow();
+              }}
+              onTouchEnd={(e) => {
+                e.preventDefault();
+                lastTouchAtRef.current = performance.now();
+                handleStopBlow();
+              }}
+              onTouchCancel={(e) => {
+                e.preventDefault();
+                handleStopBlow();
+              }}
+              onMouseDown={() => {
+                if (performance.now() - lastTouchAtRef.current >= 450) {
+                  handleStartBlow();
+                }
+              }}
+              onMouseUp={handleStopBlow}
+              onMouseLeave={() => {
+                if (isBlowing) handleStopBlow();
+              }}
+              className={`inline-flex touch-none select-none items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors ${
                 isBlowing
                   ? 'bg-emerald-600 shadow-inner'
                   : 'bg-sky-600 hover:bg-sky-700'
@@ -192,18 +298,49 @@ export function VirtualInstrumentTab({
               <Volume2 className="h-4 w-4" />
               한 번 불기
             </button>
+
+            <button
+              type="button"
+              onClick={() => setIsZoomed((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                isZoomed
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                  : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+              }`}
+            >
+              {isZoomed ? (
+                <>
+                  <ZoomOut className="h-3.5 w-3.5" />
+                  기본 크기
+                </>
+              ) : (
+                <>
+                  <ZoomIn className="h-3.5 w-3.5" />
+                  단소 확대
+                </>
+              )}
+            </button>
+
+            <FullscreenButton compact />
           </div>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 items-start gap-6 md:grid-cols-12">
-          {/* 실물 비율 가상 단소 몸체 + 단소 요정 가이드 */}
-          <div className="relative flex flex-col items-center gap-4 rounded-xl bg-hanji p-6 md:col-span-5">
-            {/* 단소 구멍 옆 단소 요정 (정확한 율명 운지 시 반짝임 + 하트) */}
-            <div className="absolute top-4 right-4 z-20 flex flex-col items-center">
+        <div className="mt-5 grid flex-grow grid-cols-1 items-stretch gap-6 md:grid-cols-12">
+          {/* 실물 비율 확대 가상 단소 몸체 (vh 반응형 높이 + 멀티터치 영역) */}
+          <div
+            className={`relative flex flex-grow flex-col items-center justify-between gap-4 rounded-2xl bg-hanji p-6 touch-none select-none ${
+              isZoomed
+                ? 'min-h-[70vh] md:col-span-7'
+                : 'min-h-[52vh] md:col-span-5'
+            }`}
+            style={{ touchAction: 'none' }}
+          >
+            {/* 단소 구멍 옆 단소 요정 */}
+            <div className="pointer-events-none absolute top-4 right-4 z-20 flex flex-col items-center">
               {matchedNote && (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none -mb-1 text-sm animate-float-heart"
+                  className="-mb-1 text-sm animate-float-heart"
                 >
                   💖✨
                 </span>
@@ -218,26 +355,30 @@ export function VirtualInstrumentTab({
                 }`}
               />
               <span className="mt-0.5 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-pink-700 shadow-2xs">
-                {matchedNote ? `${matchedNote.id} 완성!` : '운지를 맞춰봐'}
+                {matchedNote ? `${matchedNote.id} 완성!` : '멀티터치 연주'}
               </span>
             </div>
 
-            {/* 실제 대나무 단소 3D 입체 그래픽 */}
-            <DansoTube
-              holes={holes}
-              size="lg"
-              isBlowing={isBlowing}
-              showBackLabel
-              showFrontLabels
-              holePositions={DANSO_REAL_PROPORTIONS}
-              onToggleHole={toggleHole}
-            />
+            {/* 실제 대나무 단소 3D 입체 그래픽 (확대/다중 터치) */}
+            <div className="flex flex-grow items-center justify-center py-2">
+              <DansoTube
+                holes={holes}
+                size={isZoomed ? 'zoom' : 'lg'}
+                isBlowing={isBlowing}
+                showBackLabel
+                showFrontLabels
+                holePositions={DANSO_REAL_PROPORTIONS}
+                onToggleHole={toggleHole}
+                onHoleTouchStart={handleHoleTouchStart}
+                onHoleTouchEnd={handleHoleTouchEnd}
+              />
+            </div>
 
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => setIsYeokchwi(false)}
-                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
                   !isYeokchwi
                     ? 'bg-bamboo-600 text-white'
                     : 'bg-white text-stone-600'
@@ -248,7 +389,7 @@ export function VirtualInstrumentTab({
               <button
                 type="button"
                 onClick={() => setIsYeokchwi(true)}
-                className={`rounded-lg px-3 py-1 font-semibold transition-colors ${
+                className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
                   isYeokchwi
                     ? 'bg-bamboo-600 text-white'
                     : 'bg-white text-stone-600'
@@ -260,7 +401,11 @@ export function VirtualInstrumentTab({
           </div>
 
           {/* 율명 표시 + 지공 토글 + Tone.js 음색 조절 */}
-          <div className="space-y-4 md:col-span-7">
+          <div
+            className={`space-y-4 ${
+              isZoomed ? 'md:col-span-5' : 'md:col-span-7'
+            }`}
+          >
             <div className="rounded-xl bg-stone-50 p-4">
               <p className="text-xs text-stone-500">현재 운지에 해당하는 율명</p>
               <p className="mt-1 text-3xl font-extrabold text-bamboo-700">
@@ -280,8 +425,12 @@ export function VirtualInstrumentTab({
                 <li key={label}>
                   <button
                     type="button"
+                    style={{ touchAction: 'none' }}
+                    onTouchStart={(e) => handleHoleTouchStart(idx, e)}
+                    onTouchEnd={(e) => handleHoleTouchEnd(idx, e)}
+                    onTouchCancel={(e) => handleHoleTouchEnd(idx, e)}
                     onClick={() => toggleHole(idx)}
-                    className="flex w-full items-center justify-between rounded-lg border border-stone-200 px-3 py-2 text-xs hover:bg-stone-50"
+                    className="flex w-full touch-none select-none items-center justify-between rounded-lg border border-stone-200 px-3 py-2.5 text-xs hover:bg-stone-50"
                   >
                     <span className="font-medium text-stone-700">{label}</span>
                     <span
@@ -342,7 +491,7 @@ export function VirtualInstrumentTab({
       </section>
 
       {/* 하단: 가상 악기(터치) 연동 악보 뷰어 */}
-      <section className="mx-auto max-w-5xl">
+      <section className="mx-auto max-w-6xl">
         <ScoreViewer
           inputMode="virtual"
           virtualPulse={virtualPulse}

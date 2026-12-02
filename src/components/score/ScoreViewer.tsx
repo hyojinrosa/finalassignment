@@ -11,15 +11,19 @@ import {
   Sparkles,
   Volume2,
   VolumeX,
+  Wind,
 } from 'lucide-react';
-import { DANSO_NOTE_MAP } from '../../constants/dansoNotes';
+import {
+  getBaseYulmyeong,
+  getScoreNoteMeta,
+} from '../../constants/dansoNotes';
 import {
   DANSO_SAMPLE_SCORES,
   findNextPlayableIndex,
   type DansoScore,
 } from '../../constants/dansoScores';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
-import type { DansoYulmyeong } from '../../types/danso';
+import type { DansoScoreYulmyeong } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
 import { JeongganboViewer } from './JeongganboViewer';
 import { StaffScoreView } from './StaffScoreView';
@@ -27,7 +31,7 @@ import { StaffScoreView } from './StaffScoreView';
 export type ScoreFormat = 'jeongganbo' | 'staff';
 
 export interface PracticePulse {
-  note: DansoYulmyeong;
+  note: DansoScoreYulmyeong;
   seq: number;
   source: 'fingering' | 'pitch' | 'virtual';
 }
@@ -35,13 +39,13 @@ export interface PracticePulse {
 interface ScoreViewerProps {
   inputMode: 'real' | 'virtual';
   /** 실시간 연속 입력 (실물 악기 모드: 웹캠 운지 또는 마이크 음정) */
-  liveMatchedNote?: DansoYulmyeong | null;
+  liveMatchedNote?: DansoScoreYulmyeong | null;
   /** 일회성 트리거 입력 (가상 악기 모드: 구멍 터치/연주 시 seq 증가) */
   virtualPulse?: PracticePulse | null;
   /** 현재 목표 음이 바뀔 때 상위 컴포넌트에 알림 */
-  onTargetNoteChange?: (note: DansoYulmyeong) => void;
+  onTargetNoteChange?: (note: DansoScoreYulmyeong) => void;
   /** 악보 칸 클릭/재생 시 음정 미리듣기 콜백 */
-  onPreviewNote?: (note: DansoYulmyeong) => void;
+  onPreviewNote?: (note: DansoScoreYulmyeong) => void;
   /** 한 곡을 끝까지 완주했을 때 호출되는 콜백 */
   onSongComplete?: (songTitle: string) => void;
 }
@@ -78,7 +82,7 @@ export function ScoreViewer({
 
   const metronomeRef = useRef<MetronomeAudio | null>(null);
   const lastAdvanceAtRef = useRef<number>(0);
-  const lastMatchedNoteRef = useRef<DansoYulmyeong | null>(null);
+  const lastMatchedNoteRef = useRef<DansoScoreYulmyeong | null>(null);
   const lastPulseSeqRef = useRef<number>(0);
 
   const selectedScore: DansoScore = useMemo(
@@ -99,7 +103,7 @@ export function ScoreViewer({
   const currentCell = selectedScore.cells[activeIndex];
   const currentTargetNote = currentCell?.note ?? null;
   const currentNoteMeta = currentTargetNote
-    ? DANSO_NOTE_MAP[currentTargetNote]
+    ? getScoreNoteMeta(currentTargetNote)
     : null;
 
   useEffect(() => {
@@ -181,7 +185,11 @@ export function ScoreViewer({
       return undefined;
     }
 
-    if (liveMatchedNote !== currentTargetNote) {
+    const isMatch =
+      liveMatchedNote !== null &&
+      getBaseYulmyeong(liveMatchedNote) === getBaseYulmyeong(currentTargetNote);
+
+    if (!isMatch) {
       lastMatchedNoteRef.current = liveMatchedNote;
       return undefined;
     }
@@ -229,7 +237,10 @@ export function ScoreViewer({
     if (virtualPulse.seq === lastPulseSeqRef.current) return;
     lastPulseSeqRef.current = virtualPulse.seq;
 
-    if (virtualPulse.note === currentTargetNote) {
+    if (
+      getBaseYulmyeong(virtualPulse.note) ===
+      getBaseYulmyeong(currentTargetNote)
+    ) {
       advanceToNextPlayable();
     }
   }, [
@@ -489,8 +500,14 @@ export function ScoreViewer({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="rounded-lg bg-emerald-600 px-2.5 py-1 text-sm font-black text-white">
-              현재 음: {currentNoteMeta?.id} ({currentNoteMeta?.hanja})
+            <span
+              className={`rounded-lg px-2.5 py-1 text-sm font-black text-white ${
+                currentNoteMeta?.isCheongseong ? 'bg-sky-600' : 'bg-emerald-600'
+              }`}
+            >
+              현재 음: {currentNoteMeta?.id} (
+              {currentNoteMeta?.isCheongseong ? '氵' : ''}
+              {currentNoteMeta?.hanja})
             </span>
             <span className="font-semibold text-stone-700">
               {currentNoteMeta?.westernNote}({currentNoteMeta?.solfege}) ·{' '}
@@ -500,6 +517,12 @@ export function ScoreViewer({
                 .filter(Boolean)
                 .join('·') || '모두 열기'}
             </span>
+            {currentNoteMeta?.isCheongseong && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+                <Wind className="h-3.5 w-3.5 animate-breath-flow" />
+                청성(높은음) · 입김을 가늘고 세게!
+              </span>
+            )}
           </div>
         )}
 

@@ -19,6 +19,7 @@ import {
 } from '../../constants/jangdanPresets';
 import { FolkTransportEngine } from '../../utils/folkBgmPlayer';
 import { JangdanAudioEngine } from '../../utils/jangdanEngine';
+import { FullscreenButton } from '../common/FullscreenButton';
 import {
   RhythmReportModal,
   type NoteOutcome,
@@ -94,81 +95,6 @@ const LEAD_IN_SEC = TRAVEL_TIME_MS / 1000;
 const PERFECT_WINDOW_MS = 155;
 const GOOD_WINDOW_MS = 330;
 
-interface JangdanMascotProps {
-  src: string;
-  alt: string;
-  positionClass: string;
-  glowClass: string;
-  chuimsaeText: string | null;
-  chuimsaeBubbleClass: string;
-  chuimsaePointerClass: string;
-  chuimsaeLabel: string;
-  perfectLabel: string;
-  perfectBadgeClass: string;
-  missLabel: string;
-  missBadgeClass: string;
-  mood: 'idle' | 'perfect' | 'good' | 'miss';
-}
-
-function JangdanMascot({
-  src,
-  alt,
-  positionClass,
-  glowClass,
-  chuimsaeText,
-  chuimsaeBubbleClass,
-  chuimsaePointerClass,
-  chuimsaeLabel,
-  perfectLabel,
-  perfectBadgeClass,
-  missLabel,
-  missBadgeClass,
-  mood,
-}: JangdanMascotProps) {
-  return (
-    <div
-      className={`pointer-events-none absolute bottom-25 z-20 flex flex-col items-center transition-all duration-200 ${positionClass} ${
-        chuimsaeText || mood === 'perfect'
-          ? `scale-115 -translate-y-2.5 ${glowClass}`
-          : mood === 'good'
-            ? 'scale-105 -translate-y-1'
-            : mood === 'miss'
-              ? 'scale-95 translate-y-1 grayscale-[35%] opacity-85 animate-wiggle'
-              : 'scale-100'
-      }`}
-    >
-      {chuimsaeText ? (
-        <div
-          className={`relative mb-1 rounded-2xl border-2 px-3 py-1 text-xs font-black shadow-lg animate-bounce ${chuimsaeBubbleClass}`}
-        >
-          {chuimsaeLabel}
-          <span
-            aria-hidden="true"
-            className={`absolute -bottom-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border-r-2 border-b-2 ${chuimsaePointerClass}`}
-          />
-        </div>
-      ) : mood === 'perfect' ? (
-        <span
-          className={`mb-0.5 rounded-full px-2 py-0.5 text-[10px] font-black shadow-sm ${perfectBadgeClass}`}
-        >
-          {perfectLabel}
-        </span>
-      ) : mood === 'miss' ? (
-        <span
-          className={`mb-0.5 rounded-full px-2 py-0.5 text-[10px] font-black shadow-sm ${missBadgeClass}`}
-        >
-          {missLabel}
-        </span>
-      ) : null}
-      <img
-        src={src}
-        alt={alt}
-        className="h-16 w-16 object-contain drop-shadow-md sm:h-20 sm:w-20"
-      />
-    </div>
-  );
-}
-
 /**
  * [장단 리듬 게임] 전용 컴포넌트.
  * - 민요 연동형: 세마치(밀양 아리랑), 자진모리(군밤 타령), 휘모리(흥타령) BGM + 장단 노트 동기화
@@ -204,9 +130,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   const [activeStepIdx, setActiveStepIdx] = useState<number>(-1);
   const [shakeKey, setShakeKey] = useState(0);
   const [particles, setParticles] = useState<BurstParticle[]>([]);
-  const [mascotMood, setMascotMood] = useState<
-    'idle' | 'perfect' | 'good' | 'miss'
-  >('idle');
   const [chuimsaeText, setChuimsaeText] = useState<string | null>(null);
 
   const jangdanAudioRef = useRef<JangdanAudioEngine | null>(null);
@@ -215,7 +138,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   const notesRef = useRef<FallingBeatNote[]>([]);
   const outcomesRef = useRef<NoteOutcome[]>([]);
   const particleIdRef = useRef(0);
-  const moodTimerRef = useRef<number | null>(null);
   const chuimsaeTimerRef = useRef<number | null>(null);
   const chuimsaeCountRef = useRef(0);
   const sfxVolumeRef = useRef(sfxVolume);
@@ -251,9 +173,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
       }
-      if (moodTimerRef.current !== null) {
-        window.clearTimeout(moodTimerRef.current);
-      }
       if (chuimsaeTimerRef.current !== null) {
         window.clearTimeout(chuimsaeTimerRef.current);
       }
@@ -268,19 +187,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   useEffect(() => {
     transportEngineRef.current?.setBgmVolume(useBgmForRound ? bgmVolume : 0);
   }, [bgmVolume, useBgmForRound]);
-
-  const triggerMascotMood = useCallback(
-    (mood: 'perfect' | 'good' | 'miss') => {
-      if (moodTimerRef.current !== null) {
-        window.clearTimeout(moodTimerRef.current);
-      }
-      setMascotMood(mood);
-      moodTimerRef.current = window.setTimeout(() => {
-        setMascotMood('idle');
-      }, 650);
-    },
-    [],
-  );
 
   const triggerChuimsae = useCallback((phrase?: string) => {
     if (chuimsaeTimerRef.current !== null) {
@@ -500,7 +406,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       if (!target) {
         setCombo(0);
         setJudgement({ text: `Miss (${trackInfo.stroke})`, tone: 'miss' });
-        triggerMascotMood('miss');
         return;
       }
 
@@ -528,7 +433,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
           : `Good! (${trackInfo.stroke})`,
         tone: isPerfect ? 'perfect' : 'good',
       });
-      triggerMascotMood(isPerfect ? 'perfect' : 'good');
 
       const trackX = trackIndex * 33.33 + 16.67;
       // 별 가루 & 불꽃 시각 효과
@@ -561,7 +465,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         spawnParticles(78, 58, 'bg-amber-400', 10, 'spark');
       }
     },
-    [isPlaying, spawnParticles, triggerChuimsae, triggerMascotMood],
+    [isPlaying, spawnParticles, triggerChuimsae],
   );
 
   // Tone.Transport 기준 프레임 동기화 루프 (낙하 노트 위치 · Miss 판정 · 라운드 종료)
@@ -590,7 +494,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
           setOutcomes([...outcomesRef.current]);
           setCombo(0);
           setJudgement({ text: `Miss (${note.stroke})`, tone: 'miss' });
-          triggerMascotMood('miss');
         }
       }
 
@@ -643,7 +546,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     selectedJangdan.folkSong,
     selectedJangdan.name,
     triggerChuimsae,
-    triggerMascotMood,
     useBgmForRound,
   ]);
 
@@ -702,32 +604,35 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
               </div>
             </div>
 
-            {/* 2가지 모드 세분화 탭 */}
-            <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-1">
-              <button
-                type="button"
-                onClick={() => handleModeChange('folk-song')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${
-                  gameMode === 'folk-song'
-                    ? 'bg-amber-500 text-white shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Music className="h-3.5 w-3.5" />
-                민요 연동형 (BGM)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleModeChange('beat-only')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${
-                  gameMode === 'beat-only'
-                    ? 'bg-bamboo-600 text-white shadow-xs'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Drum className="h-3.5 w-3.5" />
-                장단 전용 연습
-              </button>
+            {/* 2가지 모드 세분화 탭 + 전체 화면 */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('folk-song')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${
+                    gameMode === 'folk-song'
+                      ? 'bg-amber-500 text-white shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <Music className="h-3.5 w-3.5" />
+                  민요 연동형 (BGM)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleModeChange('beat-only')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all ${
+                    gameMode === 'beat-only'
+                      ? 'bg-bamboo-600 text-white shadow-xs'
+                      : 'text-stone-600 hover:text-stone-900'
+                  }`}
+                >
+                  <Drum className="h-3.5 w-3.5" />
+                  장단 전용 연습
+                </button>
+              </div>
+              <FullscreenButton compact />
             </div>
           </div>
 
@@ -969,7 +874,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
             </div>
           </div>
 
-          {/* 점수 · 판정(마스코트 리액션) · 콤보 바 */}
+          {/* 점수 · 박자 판정 · 콤보 바 (시선 분산 요소 제거) */}
           <div className="mb-4 grid grid-cols-3 items-center gap-3 rounded-xl bg-stone-900 px-4 py-3 text-center text-white">
             <div>
               <p className="text-[10px] text-stone-400">점수</p>
@@ -977,25 +882,9 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                 {scorePoints}
               </p>
             </div>
-            <div className="flex items-center justify-center gap-2">
-              <img
-                key={
-                  mascotMood === 'perfect'
-                    ? `pop-${scorePoints}`
-                    : 'mascot-idle'
-                }
-                src="/mascot.svg"
-                alt="판정 마스코트"
-                className={`h-10 w-10 shrink-0 object-contain transition-transform ${
-                  mascotMood === 'perfect'
-                    ? 'animate-excellent-pop drop-shadow-[0_0_10px_rgba(52,211,153,0.9)]'
-                    : mascotMood === 'miss'
-                      ? 'scale-90 opacity-80 animate-wiggle'
-                      : ''
-                }`}
-              />
-              <div className="text-left">
-                <p className="text-[10px] text-stone-400">박자 판정</p>
+            <div className="flex flex-col items-center justify-center">
+              <p className="text-[10px] text-stone-400">박자 판정</p>
+              <div className="mt-0.5 flex flex-wrap items-center justify-center gap-1.5">
                 <p
                   className={`text-sm font-extrabold ${
                     judgement.tone === 'perfect'
@@ -1009,6 +898,11 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                 >
                   {judgement.text}
                 </p>
+                {chuimsaeText && (
+                  <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-stone-950">
+                    {chuimsaeText}
+                  </span>
+                )}
               </div>
             </div>
             <div>
@@ -1032,39 +926,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
             {/* 히트 판정선 */}
             <div className="pointer-events-none absolute inset-x-0 bottom-24 h-1 bg-emerald-400/85 shadow-[0_0_12px_rgba(52,211,153,0.95)]" />
-
-            {/* 장단 도우미 캐릭터 (좌: 장구 치는 소녀, 우: 한복 토끼) */}
-            <JangdanMascot
-              src="/janggu_girl.png"
-              alt="장구 치는 소녀"
-              positionClass="left-3"
-              glowClass="drop-shadow-[0_0_12px_rgba(52,211,153,0.8)]"
-              chuimsaeText={chuimsaeText}
-              chuimsaeBubbleClass="border-amber-300 bg-amber-400 text-stone-950"
-              chuimsaePointerClass="border-amber-300 bg-amber-400"
-              chuimsaeLabel={`${chuimsaeText ?? ''} 🎉`}
-              perfectLabel="Perfect! ✨"
-              perfectBadgeClass="bg-emerald-500 text-white"
-              missLabel="💦 앗!"
-              missBadgeClass="bg-rose-500 text-white"
-              mood={mascotMood}
-            />
-
-            <JangdanMascot
-              src="/rabbit.png"
-              alt="한복 토끼"
-              positionClass="right-3"
-              glowClass="drop-shadow-[0_0_12px_rgba(251,191,36,0.85)]"
-              chuimsaeText={chuimsaeText}
-              chuimsaeBubbleClass="border-emerald-300 bg-emerald-400 text-stone-950"
-              chuimsaePointerClass="border-emerald-300 bg-emerald-400"
-              chuimsaeLabel="잘한다! ✨"
-              perfectLabel="최고야! 🎉"
-              perfectBadgeClass="bg-amber-400 text-stone-900"
-              missLabel="💦 으앙"
-              missBadgeClass="bg-stone-600 text-white"
-              mood={mascotMood}
-            />
 
             {/* 별 가루 & 불꽃 파티클 효과 */}
             {particles.map((pt) =>
