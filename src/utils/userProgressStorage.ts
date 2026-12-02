@@ -1,3 +1,8 @@
+import {
+  isValidHandSizeOption,
+  type HandSizeOption,
+} from '../constants/handSize';
+
 export interface UserProgressData {
   userName: string;
   rhythmHighScore: number;
@@ -6,6 +11,7 @@ export interface UserProgressData {
   recentBadges: string[];
   learningXp: number;
   earnedStickers: string[];
+  handSize: HandSizeOption;
   updatedAt: number;
 }
 
