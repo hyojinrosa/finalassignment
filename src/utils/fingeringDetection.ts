@@ -59,6 +59,8 @@ export interface DetectHolesOptions {
   radiusScale?: number;
   /** 엄지손가락 전용 3D 거리 임계값 (미지정 시 DEFAULT_THUMB_THRESHOLD 적용) */
   thumbThreshold?: number;
+  /** 허공 운지(Air-Danso) 모드에서 가상 제1공 원 위 손가락 겹침도 함께 허용할지 여부 */
+  allowVirtualHole0Touch?: boolean;
 }
 
 /**
@@ -121,6 +123,7 @@ export function detectCoveredHolesWithMetrics(
     aspectRatio = 4 / 3,
     radiusScale = 1,
     thumbThreshold = DEFAULT_THUMB_THRESHOLD,
+    allowVirtualHole0Touch = false,
   } = options;
 
   const result: HoleStates = [false, false, false, false, false];
@@ -134,7 +137,7 @@ export function detectCoveredHolesWithMetrics(
     };
   }
 
-  // 1) 제1공 (뒷구멍·엄지): 3D 랜드마크(4번-5번) 거리 기반 판정
+  // 1) 제1공 (뒷구멍·엄지): 3D 랜드마크(4번-5번) 거리 기반 판정 + (선택) 허공 가상 1공 터치
   const upperHand = selectUpperHandForThumb(handsLandmarks);
   const thumbTip = upperHand?.[THUMB_TIP_INDEX];
   const indexMcp = upperHand?.[INDEX_FINGER_MCP_INDEX];
@@ -146,6 +149,26 @@ export function detectCoveredHolesWithMetrics(
       aspectRatio,
     );
     result[0] = thumbDistance3D <= thumbThreshold;
+  }
+
+  if (!result[0] && allowVirtualHole0Touch) {
+    const hole0 = holes.find((h) => h.index === 0);
+    if (hole0) {
+      const hole0Threshold = hole0.radius * radiusScale * 1.25;
+      for (const hand of handsLandmarks) {
+        for (const lmIndex of [THUMB_TIP_INDEX, 3, 8] as const) {
+          const lm = hand[lmIndex];
+          if (!lm) continue;
+          const dx = (lm.x - hole0.x) * aspectRatio;
+          const dy = lm.y - hole0.y;
+          if (Math.hypot(dx, dy) <= hole0Threshold) {
+            result[0] = true;
+            break;
+          }
+        }
+        if (result[0]) break;
+      }
+    }
   }
 
   // 2) 제2공~제5공 (앞 지공): 가상 지공 원 충돌 판정

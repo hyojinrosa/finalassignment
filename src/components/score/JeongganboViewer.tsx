@@ -1,34 +1,48 @@
+import { useEffect, useRef } from 'react';
 import { Music, Wind } from 'lucide-react';
 import { getScoreNoteMeta } from '../../constants/dansoNotes';
-import type {
-  DansoScore,
-  JeongganCell,
-  JeongganToken,
+import {
+  getCellTokens,
+  type DansoScore,
+  type JeongganCell,
+  type JeongganToken,
 } from '../../constants/dansoScores';
+import type { ActiveSubHighlight } from '../../hooks/useCellSequencePlayback';
 import type { DansoScoreYulmyeong } from '../../types/danso';
 
 interface JeongganboViewerProps {
   score: DansoScore;
   activeCellIndex?: number | null;
+  /** 클릭/재생 중 분할된 정간 내부(위/아래) 하이라이트 범위 */
+  activeSubHighlight?: ActiveSubHighlight | null;
   beatProgress?: number;
   isBeatPlaying?: boolean;
   isCompleted?: boolean;
   /** true이면 ScoreViewer/SongPracticeTab 내부 임베드용으로 외곽 카드/헤더를 생략하고 격자만 렌더링 */
   embedded?: boolean;
+  /** 칸 전체(div.jeonggan) 클릭 시: 분할된 음들을 박자에 맞춰 순차 재생 */
+  onSelectCell?: (cell: JeongganCell, cellIndex: number) => void;
+  /** 분할 칸 내 특정 음 버튼 직접 클릭 시: 클릭한 개별 음만 즉시 재생 */
+  onSelectSubNote?: (
+    yulmyeong: DansoScoreYulmyeong,
+    cellIndex: number,
+    tokenIndex: number,
+  ) => void;
+  /** 하위 호환 콜백 */
   onSelectNote?: (yulmyeong: DansoScoreYulmyeong, cellIndex: number) => void;
 }
 
 function renderTokenContent(
   token: JeongganToken,
-  isActive: boolean,
+  isTokenActive: boolean,
   isCompact: boolean,
 ) {
   if (token === '-') {
     return (
       <span
-        className={`font-black leading-none text-stone-400 ${
-          isCompact ? 'text-xs' : 'text-sm'
-        }`}
+        className={`font-black leading-none ${
+          isTokenActive ? 'text-emerald-700' : 'text-stone-400'
+        } ${isCompact ? 'text-xs' : 'text-sm'}`}
       >
         —
       </span>
@@ -54,7 +68,7 @@ function renderTokenContent(
       <span
         className={`inline-flex items-baseline font-serif font-bold ${
           isCompact ? 'text-[11px]' : 'text-sm'
-        } ${isActive ? 'text-emerald-950' : 'text-stone-800'}`}
+        } ${isTokenActive ? 'text-emerald-950' : 'text-stone-800'}`}
       >
         {meta.isCheongseong && (
           <span
@@ -74,7 +88,7 @@ function renderTokenContent(
         } ${
           meta.isCheongseong
             ? 'rounded bg-sky-100 px-1 text-sky-800'
-            : isActive
+            : isTokenActive
               ? 'text-emerald-800'
               : 'text-amber-800'
         }`}
@@ -87,23 +101,39 @@ function renderTokenContent(
 
 /**
  * 전통 정간보(井間譜) 악보 격자 및 뷰어 컴포넌트.
- * - 오른쪽 줄 위->아래, 왼쪽 줄(←)로 진행하는 실제 정간보 배치 지원
- * - 한 정간 칸에 여러 율명/붙임(-)/쉼표(△)가 들어갈 때 위아래 분할 렌더링
- * - 청성(氵·청황/청태/청중/청임/청무) 삼수변 한자 및 한글 구분 표기
+ * - div.jeonggan 클릭 시 칸 내부 분할 음을 N등분(+붙임표 연장)으로 순차 재생
+ * - 분할 칸 내부의 특정 음 클릭 시 e.stopPropagation()으로 해당 개별 음만 즉시 재생
+ * - 오디오 분할 타이밍과 동기화되는 위->아래 토큰 하이라이트 지원
  */
 export function JeongganboViewer({
   score,
   activeCellIndex = null,
+  activeSubHighlight = null,
   beatProgress = 1,
   isBeatPlaying = false,
   isCompleted = false,
   embedded = false,
+  onSelectCell,
+  onSelectSubNote,
   onSelectNote,
 }: JeongganboViewerProps) {
   const columnRows = score.columnRows ?? score.beatsPerMeasure;
   const columnsPerRow = score.columnsPerRow ?? 4;
+  const cellRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
-  // 전체 셀을 세로 줄(Column) 단위로 묶고, 가로 단(Band)마다 오른쪽->왼쪽으로 배치
+  // 모범 연주·자동 재생 중 활성 정간이 화면 밖으로 벗어나지 않도록 부드러운 자동 스크롤
+  useEffect(() => {
+    if (activeCellIndex === null || isCompleted) return;
+    const targetEl = cellRefs.current[activeCellIndex];
+    if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+      targetEl.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+      });
+    }
+  }, [activeCellIndex, isCompleted]);
+
   const columns: Array<Array<{ cell: JeongganCell; index: number }>> = [];
   for (let i = 0; i < score.cells.length; i += columnRows) {
     const col: Array<{ cell: JeongganCell; index: number }> = [];
@@ -119,23 +149,26 @@ export function JeongganboViewer({
   }
 
   const hasCheongseong = score.cells.some((c) =>
-    (c.tokens ?? (c.note ? [c.note] : [])).some(
+    getCellTokens(c).some(
       (t) => t !== '-' && t !== '△' && t.startsWith('청'),
     ),
   );
 
-  const renderCellButton = (cell: JeongganCell, idx: number) => {
-    const tokens: JeongganToken[] =
-      cell.tokens && cell.tokens.length > 0
-        ? cell.tokens
-        : cell.note
-          ? [cell.note]
-          : cell.kind === 'rest'
-            ? ['△']
-            : ['-'];
+  const handleCellActivate = (cell: JeongganCell, idx: number) => {
+    if (!cell.note) return;
+    if (onSelectCell) {
+      onSelectCell(cell, idx);
+    } else {
+      onSelectNote?.(cell.note, idx);
+    }
+  };
 
-    const isRestOnly = cell.kind === 'rest' || (tokens.length === 1 && tokens[0] === '△');
-    const isHoldOnly = cell.kind === 'hold' || (tokens.length === 1 && tokens[0] === '-');
+  const renderCell = (cell: JeongganCell, idx: number) => {
+    const tokens = getCellTokens(cell);
+    const isRestOnly =
+      cell.kind === 'rest' || (tokens.length === 1 && tokens[0] === '△');
+    const isHoldOnly =
+      cell.kind === 'hold' || (tokens.length === 1 && tokens[0] === '-');
     const isPlayable = cell.note !== null;
     const isActive = !isCompleted && activeCellIndex === idx;
     const isPast =
@@ -143,23 +176,49 @@ export function JeongganboViewer({
       (activeCellIndex !== null && idx < activeCellIndex && isPlayable);
     const isSubdivided = tokens.length > 1;
 
+    // 현재 칸 내부의 분할 하이라이트 범위 결정 (클릭 시퀀스 우선, 그 다음 자동 재생 beatProgress)
+    let activeRange: { start: number; end: number } | null = null;
+    if (activeSubHighlight && activeSubHighlight.cellIndex === idx) {
+      activeRange = {
+        start: activeSubHighlight.startToken,
+        end: activeSubHighlight.endToken,
+      };
+    } else if (isActive && isBeatPlaying && isSubdivided) {
+      const autoIdx = Math.min(
+        tokens.length - 1,
+        Math.max(0, Math.floor(beatProgress * tokens.length)),
+      );
+      // 현재 진행 중인 토큰이 붙임표('-')면 그 붙임표가 이어주는 앞 음까지 함께 강조
+      let startIdx = autoIdx;
+      while (startIdx > 0 && tokens[startIdx] === '-') {
+        startIdx -= 1;
+      }
+      activeRange = { start: startIdx, end: autoIdx };
+    }
+
     return (
-      <button
+      <div
         key={`${score.id}-${idx}`}
-        type="button"
-        disabled={!isPlayable}
-        onClick={() => {
-          if (cell.note) {
-            onSelectNote?.(cell.note, idx);
+        ref={(el) => {
+          cellRefs.current[idx] = el;
+        }}
+        role={isPlayable ? 'button' : undefined}
+        tabIndex={isPlayable ? 0 : undefined}
+        aria-disabled={!isPlayable}
+        onClick={() => handleCellActivate(cell, idx)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleCellActivate(cell, idx);
           }
         }}
-        className={`relative flex min-h-[78px] w-full flex-col items-center justify-center overflow-hidden rounded-lg border p-1.5 text-center transition-all duration-200 ${
+        className={`jeonggan relative flex min-h-[78px] w-full flex-col items-center justify-center overflow-hidden rounded-lg border p-1.5 text-center transition-all duration-200 ${
           isActive
             ? 'z-10 scale-[1.03] border-emerald-600 bg-emerald-50 shadow-sm ring-2 ring-emerald-500/45'
             : isPast
               ? 'border-bamboo-500/30 bg-bamboo-50/55 text-bamboo-700'
               : isPlayable
-                ? 'border-amber-800/30 bg-white/95 hover:border-bamboo-500'
+                ? 'cursor-pointer border-amber-800/30 bg-white/95 hover:border-bamboo-500'
                 : isRestOnly
                   ? 'cursor-default border-dashed border-rose-300/80 bg-rose-50/40'
                   : 'cursor-default border-amber-800/20 bg-amber-50/30'
@@ -168,7 +227,7 @@ export function JeongganboViewer({
         {isActive && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-0 bg-emerald-300/30 transition-[width] duration-75 ease-linear"
+            className="pointer-events-none absolute inset-y-0 left-0 bg-emerald-300/25 transition-[width] duration-75 ease-linear"
             style={{
               width: `${isBeatPlaying ? beatProgress * 100 : 100}%`,
             }}
@@ -196,28 +255,70 @@ export function JeongganboViewer({
           ) : isRestOnly ? (
             <span className="text-sm font-black text-rose-500">△</span>
           ) : (
-            tokens.map((tok, tIdx) => (
-              <div
-                key={`${idx}-${tIdx}`}
-                className={`flex w-full items-center justify-center ${
-                  isSubdivided ? 'py-0.5' : 'py-1'
-                }`}
-              >
-                {renderTokenContent(tok, isActive, isSubdivided)}
-              </div>
-            ))
+            tokens.map((tok, tIdx) => {
+              const isTokenActive =
+                activeRange !== null &&
+                tIdx >= activeRange.start &&
+                tIdx <= activeRange.end;
+              const isIndividualNote =
+                isSubdivided && tok !== '-' && tok !== '△';
+
+              if (isIndividualNote) {
+                return (
+                  <button
+                    key={`${idx}-${tIdx}`}
+                    type="button"
+                    aria-label={`${idx + 1}번 칸 ${tok} 개별 재생`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (onSelectSubNote) {
+                        onSelectSubNote(tok, idx, tIdx);
+                      } else if (onSelectNote) {
+                        onSelectNote(tok, idx);
+                      }
+                    }}
+                    className={`flex w-full items-center justify-center rounded px-1 py-0.5 transition-all ${
+                      isTokenActive
+                        ? 'bg-emerald-500/25 font-black ring-1 ring-emerald-600/60'
+                        : 'hover:bg-amber-200/45'
+                    }`}
+                  >
+                    {renderTokenContent(tok, isTokenActive, true)}
+                  </button>
+                );
+              }
+
+              return (
+                <div
+                  key={`${idx}-${tIdx}`}
+                  className={`flex w-full items-center justify-center rounded transition-all ${
+                    isSubdivided ? 'py-0.5' : 'py-1'
+                  } ${
+                    isTokenActive
+                      ? 'bg-emerald-500/20 ring-1 ring-emerald-500/50'
+                      : ''
+                  }`}
+                >
+                  {renderTokenContent(tok, isTokenActive, isSubdivided)}
+                </div>
+              );
+            })
           )}
         </div>
-      </button>
+      </div>
     );
   };
 
   const gridContent = (
-    <div className="space-y-4 rounded-xl border-2 border-amber-800/30 bg-hanji p-3">
+    <div
+      className={`space-y-4 rounded-xl border-2 border-amber-800/30 bg-hanji p-3 ${
+        embedded ? 'max-h-[62vh] overflow-y-auto' : ''
+      }`}
+    >
       {/* 읽기 방향 & 기호 범례 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-800/15 pb-2 text-[11px] text-stone-600">
         <span className="font-semibold text-amber-900">
-          ← 읽는 순서: 오른쪽 줄 위에서 아래로 읽은 뒤 왼쪽 줄로 이동
+          ← 칸 테두리 클릭: 분할 음 순차 재생 · 칸 안 개별 율명 클릭: 그 음만 즉시 듣기
         </span>
         <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold">
           <span className="rounded bg-white/90 px-1.5 py-0.5 text-stone-600">
@@ -247,7 +348,7 @@ export function JeongganboViewer({
                 key={`band-${bandIdx}-col-${colIdx}`}
                 className="flex min-w-[104px] flex-1 flex-col gap-1.5 rounded-xl border border-amber-800/20 bg-white/45 p-1.5"
               >
-                {colCells.map(({ cell, index }) => renderCellButton(cell, index))}
+                {colCells.map(({ cell, index }) => renderCell(cell, index))}
               </div>
             ))}
           </div>

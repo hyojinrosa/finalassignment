@@ -9,6 +9,7 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Square,
   Volume2,
   VolumeX,
   Wind,
@@ -21,10 +22,16 @@ import {
   DANSO_SAMPLE_SCORES,
   findNextPlayableIndex,
   type DansoScore,
+  type JeongganCell,
 } from '../../constants/dansoScores';
+import {
+  useCellSequencePlayback,
+  type ActiveSubHighlight,
+} from '../../hooks/useCellSequencePlayback';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
 import type { DansoScoreYulmyeong } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
+import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
 import { JeongganboViewer } from './JeongganboViewer';
 import { StaffScoreView } from './StaffScoreView';
 
@@ -44,8 +51,10 @@ interface ScoreViewerProps {
   virtualPulse?: PracticePulse | null;
   /** 현재 목표 음이 바뀔 때 상위 컴포넌트에 알림 */
   onTargetNoteChange?: (note: DansoScoreYulmyeong) => void;
-  /** 악보 칸 클릭/재생 시 음정 미리듣기 콜백 */
+  /** 악보 칸 클릭/재생 시 단일 율명 미리듣기 콜백 */
   onPreviewNote?: (note: DansoScoreYulmyeong) => void;
+  /** 정간 칸 전체(분할 음 포함) 순차 미리듣기 콜백 */
+  onPreviewCell?: (cell: JeongganCell, cellDurationSec: number) => void;
   /** 한 곡을 끝까지 완주했을 때 호출되는 콜백 */
   onSongComplete?: (songTitle: string) => void;
 }
@@ -63,6 +72,7 @@ export function ScoreViewer({
   virtualPulse = null,
   onTargetNoteChange,
   onPreviewNote,
+  onPreviewCell,
   onSongComplete,
 }: ScoreViewerProps) {
   const [selectedScoreId, setSelectedScoreId] = useState(
@@ -73,17 +83,28 @@ export function ScoreViewer({
   const [activeIndex, setActiveIndex] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
 
-  // 박자 재생 & 메트로놈 상태
+  // 박자 재생 & 메트로놈 & 모범 연주 전체 듣기 상태
   const [isBeatPlaying, setIsBeatPlaying] = useState(false);
+  const [isModelPlaying, setIsModelPlaying] = useState(false);
+  const [modelSubHighlight, setModelSubHighlight] =
+    useState<ActiveSubHighlight | null>(null);
   const [beatProgress, setBeatProgress] = useState(0);
   const [bpm, setBpm] = useState(DANSO_SAMPLE_SCORES[0].bpm);
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [currentBeatPulse, setCurrentBeatPulse] = useState(0);
 
   const metronomeRef = useRef<MetronomeAudio | null>(null);
+  const modelPlayerRef = useRef<ModelPerformancePlayer | null>(null);
   const lastAdvanceAtRef = useRef<number>(0);
   const lastMatchedNoteRef = useRef<DansoScoreYulmyeong | null>(null);
   const lastPulseSeqRef = useRef<number>(0);
+
+  const {
+    subHighlight,
+    playCellSequence,
+    playSingleSubNote,
+    stopCellSequence,
+  } = useCellSequencePlayback();
 
   const selectedScore: DansoScore = useMemo(
     () =>
@@ -108,12 +129,57 @@ export function ScoreViewer({
 
   useEffect(() => {
     const metro = new MetronomeAudio();
+    const modelPlayer = new ModelPerformancePlayer();
     metronomeRef.current = metro;
+    modelPlayerRef.current = modelPlayer;
     return () => {
       metro.dispose();
+      modelPlayer.dispose();
       metronomeRef.current = null;
+      modelPlayerRef.current = null;
     };
   }, []);
+
+  // 모범 연주 중 BPM 슬라이더 조절 시 실시간 반영
+  useEffect(() => {
+    if (isModelPlaying) {
+      modelPlayerRef.current?.setBpm(bpm);
+    }
+  }, [bpm, isModelPlaying]);
+
+  const stopModelPlayback = useCallback(() => {
+    modelPlayerRef.current?.stop();
+    setIsModelPlaying(false);
+    setModelSubHighlight(null);
+  }, []);
+
+  const toggleModelPlayback = useCallback(async () => {
+    if (isModelPlaying) {
+      stopModelPlayback();
+      return;
+    }
+
+    setIsBeatPlaying(false);
+    stopCellSequence();
+    setBeatProgress(0);
+    setIsCompleted(false);
+    setIsModelPlaying(true);
+
+    await modelPlayerRef.current?.start({
+      score: selectedScore,
+      bpm,
+      onHighlightStep: (cellIndex, startToken, endToken) => {
+        setActiveIndex(cellIndex);
+        setModelSubHighlight({ cellIndex, startToken, endToken });
+      },
+      onComplete: () => {
+        setIsModelPlaying(false);
+        setModelSubHighlight(null);
+        const firstIdx = findNextPlayableIndex(selectedScore.cells, -1);
+        setActiveIndex(firstIdx === -1 ? 0 : firstIdx);
+      },
+    });
+  }, [bpm, isModelPlaying, selectedScore, stopCellSequence, stopModelPlayback]);
 
   useEffect(() => {
     if (currentTargetNote && !isCompleted) {
@@ -164,9 +230,20 @@ export function ScoreViewer({
     bpm,
     cells: selectedScore.cells,
     activeIndex,
+    onCellEnter: (idx) => {
+      const cell = selectedScore.cells[idx];
+      if (!cell || !cell.note) return;
+      const cellDurationSec = Math.max(0.28, (60 / bpm) * (cell.duration || 1));
+      if (onPreviewCell) {
+        onPreviewCell(cell, cellDurationSec);
+      } else {
+        onPreviewNote?.(cell.note);
+      }
+    },
     onProgressChange: setBeatProgress,
     onAdvanceCell: setActiveIndex,
     onComplete: () => {
+      stopCellSequence();
       setIsBeatPlaying(false);
       setIsCompleted(true);
       onSongComplete?.(selectedScore.title);
@@ -254,6 +331,8 @@ export function ScoreViewer({
   ]);
 
   const handleSelectSong = (songId: string) => {
+    stopModelPlayback();
+    stopCellSequence();
     setIsBeatPlaying(false);
     setBeatProgress(0);
     setSelectedScoreId(songId);
@@ -268,6 +347,8 @@ export function ScoreViewer({
   };
 
   const handleReset = () => {
+    stopModelPlayback();
+    stopCellSequence();
     setIsBeatPlaying(false);
     setBeatProgress(0);
     const firstPlayable = findNextPlayableIndex(selectedScore.cells, -1);
@@ -393,11 +474,34 @@ export function ScoreViewer({
           })}
         </div>
 
-        {/* 메트로놈 & 박자 따라가기 컨트롤 */}
+        {/* 모범 연주 전체 듣기 + 메트로놈 & 박자 따라가기 컨트롤 */}
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs">
           <button
             type="button"
+            onClick={() => void toggleModelPlayback()}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold text-white transition-colors ${
+              isModelPlaying
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : 'bg-emerald-600 hover:bg-emerald-700'
+            }`}
+          >
+            {isModelPlaying ? (
+              <>
+                <Square className="h-3.5 w-3.5 fill-current" />
+                정지
+              </>
+            ) : (
+              <>
+                <Play className="h-3.5 w-3.5 fill-current" />
+                전체 듣기
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
+              stopModelPlayback();
               if (isCompleted) handleReset();
               setIsBeatPlaying((prev) => !prev);
             }}
@@ -468,7 +572,12 @@ export function ScoreViewer({
           </div>
 
           <label className="flex items-center gap-1.5 pl-1 font-semibold text-stone-600">
-            <span>BPM {bpm}</span>
+            <span>
+              BPM {bpm}{' '}
+              <em className="not-italic text-[10px] font-medium text-stone-400">
+                ({bpm < 72 ? '느리게' : bpm > 98 ? '빠르게' : '보통'})
+              </em>
+            </span>
             <input
               type="range"
               min={50}
@@ -479,6 +588,11 @@ export function ScoreViewer({
               className="w-20 accent-amber-600"
             />
           </label>
+          {isModelPlaying && (
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+              합주 가능 · 모범 연주 중
+            </span>
+          )}
         </div>
       </div>
 
@@ -565,14 +679,34 @@ export function ScoreViewer({
             embedded
             score={selectedScore}
             activeCellIndex={isCompleted ? null : activeIndex}
+            activeSubHighlight={
+              isModelPlaying ? modelSubHighlight : subHighlight
+            }
             beatProgress={beatProgress}
             isBeatPlaying={isBeatPlaying}
             isCompleted={isCompleted}
-            onSelectNote={(yulmyeong, idx) => {
+            onSelectCell={(cell, idx) => {
+              stopModelPlayback();
               setIsBeatPlaying(false);
               setBeatProgress(0);
               setIsCompleted(false);
               setActiveIndex(idx);
+              const { cellDurationSec } = playCellSequence(cell, idx, bpm, {
+                withAudio: false,
+              });
+              if (onPreviewCell) {
+                onPreviewCell(cell, cellDurationSec);
+              } else if (cell.note) {
+                onPreviewNote?.(cell.note);
+              }
+            }}
+            onSelectSubNote={(yulmyeong, idx, tokenIndex) => {
+              stopModelPlayback();
+              setIsBeatPlaying(false);
+              setBeatProgress(0);
+              setIsCompleted(false);
+              setActiveIndex(idx);
+              playSingleSubNote(yulmyeong, idx, tokenIndex);
               onPreviewNote?.(yulmyeong);
             }}
           />

@@ -181,3 +181,55 @@ export function matchNoteByHoles(holes: HoleStates): DansoNote | null {
     ) ?? null
   );
 }
+
+/**
+ * 전환기 과도기 상태(손가락 이동 중 중간 조합 또는 5공 지지)에서
+ * 불필요한 오음 발생을 막고 가장 의도된 국악 율명(중·임·무·황·태)을 추론합니다.
+ */
+export function inferIntendedNoteFromHoles(
+  holes: HoleStates,
+  lastValidNote: DansoNote | null = null,
+): { note: DansoNote | null; isExact: boolean } {
+  const exact = matchNoteByHoles(holes);
+  if (exact) {
+    return { note: exact, isExact: true };
+  }
+
+  // 제5공(맨 아래 구멍)을 받침으로 막은 채 1~4공을 짚은 경우 정규 5음으로 보정
+  const normalizedWithoutHole5: HoleStates = [
+    holes[0],
+    holes[1],
+    holes[2],
+    holes[3],
+    false,
+  ];
+  const matchedIgnoreHole5 = matchNoteByHoles(normalizedWithoutHole5);
+  if (matchedIgnoreHole5) {
+    return { note: matchedIgnoreHole5, isExact: false };
+  }
+
+  // 1공~4공 차이(해밍 거리)가 1개 이하로 유일하게 가까우면 해당 율명 추론, 모호하면 직전 안정 음 유지
+  let bestNote: DansoNote | null = null;
+  let bestDist = Infinity;
+  let tieCount = 0;
+
+  for (const candidate of DANSO_NOTES) {
+    let dist = 0;
+    for (let i = 0; i < 4; i += 1) {
+      if (candidate.holes[i] !== holes[i]) dist += 1;
+    }
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestNote = candidate;
+      tieCount = 1;
+    } else if (dist === bestDist) {
+      tieCount += 1;
+    }
+  }
+
+  if (bestDist <= 1 && tieCount === 1 && bestNote) {
+    return { note: bestNote, isExact: false };
+  }
+
+  return { note: lastValidNote, isExact: false };
+}

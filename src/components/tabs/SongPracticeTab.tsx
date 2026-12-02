@@ -10,6 +10,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Square,
   Volume2,
   VolumeX,
   Wind,
@@ -25,7 +26,12 @@ import {
   findNextPlayableIndex,
   type DansoScore,
 } from '../../constants/dansoScores';
+import {
+  useCellSequencePlayback,
+  type ActiveSubHighlight,
+} from '../../hooks/useCellSequencePlayback';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
+import { useMultiTouchHoles } from '../../hooks/useMultiTouchHoles';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
 import type {
   DansoScoreYulmyeong,
@@ -33,9 +39,11 @@ import type {
   HoleStates,
 } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
+import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { DansoTube } from '../common/DansoTube';
 import { FullscreenButton } from '../common/FullscreenButton';
+import { ScaledDansoStage } from '../common/ScaledDansoStage';
 import { JeongganboViewer } from '../score/JeongganboViewer';
 
 interface SongPracticeTabProps {
@@ -62,29 +70,52 @@ export function SongPracticeTab({
   const [activeIndex, setActiveIndex] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
 
-  // 자동 스크롤(메트로놈) 모드 상태
+  // 자동 스크롤(메트로놈) & 모범 연주 전체 듣기 상태
   const [isAutoPlaying, setIsAutoPlaying] = useState(false);
+  const [isModelPlaying, setIsModelPlaying] = useState(false);
+  const [modelSubHighlight, setModelSubHighlight] =
+    useState<ActiveSubHighlight | null>(null);
   const [beatProgress, setBeatProgress] = useState(0);
   const [bpm, setBpm] = useState(DANSO_SAMPLE_SCORES[0].bpm);
   const [metronomeSoundOn, setMetronomeSoundOn] = useState(true);
 
-  // 보조 미니 가상 단소 운지 상태
-  const [miniHoles, setMiniHoles] = useState<HoleStates>([
-    true,
-    false,
-    false,
-    false,
-    false,
-  ]);
+  // 보조 가상 단소 운지 · 확대 비율 · 청성 호흡 상태
+  const [dansoScale, setDansoScale] = useState(1.0);
   const [stepFeedback, setStepFeedback] = useState<string>(
-    '강조된 정간 칸의 음을 마이크나 미니 단소로 연주해 보세요.',
+    '강조된 정간 칸의 음을 마이크나 가상 단소로 연주해 보세요.',
   );
 
   const metronomeRef = useRef<MetronomeAudio | null>(null);
   const synthRef = useRef<ToneDansoEngine | null>(null);
+  const modelPlayerRef = useRef<ModelPerformancePlayer | null>(null);
   const lastStepAdvanceAtRef = useRef<number>(0);
   const lastPitchNoteRef = useRef<DansoScoreYulmyeong | null>(null);
+  const playVirtualRef = useRef<(noteId: DansoYulmyeong) => void>(() => {});
   const [miniYeokchwi, setMiniYeokchwi] = useState(false);
+
+  const {
+    subHighlight,
+    playCellSequence,
+    playSingleSubNote,
+    stopCellSequence,
+  } = useCellSequencePlayback();
+
+  const {
+    holes: miniHoles,
+    setHoles: setMiniHoles,
+    toggleHole: toggleMiniHole,
+    handleHolePointerDown,
+    handleHolePointerUp,
+    handleHolePointerLeave,
+  } = useMultiTouchHoles({
+    initialHoles: [true, false, false, false, false],
+    onHolesCommit: (nextHoles) => {
+      const matched = matchNoteByHoles(nextHoles);
+      if (matched) {
+        playVirtualRef.current(matched.id);
+      }
+    },
+  });
 
   const selectedScore: DansoScore = useMemo(
     () =>
@@ -111,23 +142,68 @@ export function SongPracticeTab({
   useEffect(() => {
     const metro = new MetronomeAudio();
     const synth = new ToneDansoEngine();
+    const modelPlayer = new ModelPerformancePlayer();
     metronomeRef.current = metro;
     synthRef.current = synth;
+    modelPlayerRef.current = modelPlayer;
     return () => {
       metro.dispose();
       synth.dispose();
+      modelPlayer.dispose();
       metronomeRef.current = null;
       synthRef.current = null;
+      modelPlayerRef.current = null;
     };
   }, []);
 
-  // 목표 음이 바뀔 때 미니 가상 단소 가이드 운지 & 청성(역취) 호흡 상태 동기화
+  // 모범 연주 중 BPM 슬라이더 조절 시 실시간 반영
+  useEffect(() => {
+    if (isModelPlaying) {
+      modelPlayerRef.current?.setBpm(bpm);
+    }
+  }, [bpm, isModelPlaying]);
+
+  const stopModelPlayback = useCallback(() => {
+    modelPlayerRef.current?.stop();
+    setIsModelPlaying(false);
+    setModelSubHighlight(null);
+  }, []);
+
+  const toggleModelPlayback = useCallback(async () => {
+    if (isModelPlaying) {
+      stopModelPlayback();
+      return;
+    }
+
+    setIsAutoPlaying(false);
+    stopCellSequence();
+    setBeatProgress(0);
+    setIsCompleted(false);
+    setIsModelPlaying(true);
+
+    await modelPlayerRef.current?.start({
+      score: selectedScore,
+      bpm,
+      onHighlightStep: (cellIndex, startToken, endToken) => {
+        setActiveIndex(cellIndex);
+        setModelSubHighlight({ cellIndex, startToken, endToken });
+      },
+      onComplete: () => {
+        setIsModelPlaying(false);
+        setModelSubHighlight(null);
+        const firstIdx = findNextPlayableIndex(selectedScore.cells, -1);
+        setActiveIndex(firstIdx === -1 ? 0 : firstIdx);
+      },
+    });
+  }, [bpm, isModelPlaying, selectedScore, stopCellSequence, stopModelPlayback]);
+
+  // 목표 음이 바뀔 때 가상 단소 가이드 운지 & 청성(역취) 호흡 상태 동기화
   useEffect(() => {
     if (targetNoteMeta) {
       setMiniHoles([...targetNoteMeta.holes] as HoleStates);
       setMiniYeokchwi(targetNoteMeta.isCheongseong);
     }
-  }, [targetNoteMeta]);
+  }, [targetNoteMeta, setMiniHoles]);
 
   const advanceToNextPlayable = useCallback(() => {
     setActiveIndex((prevIdx) => {
@@ -142,7 +218,7 @@ export function SongPracticeTab({
     });
   }, [selectedScore.cells, selectedScore.title, onSongComplete]);
 
-  // 1) 자동 스크롤(메트로놈) 모드 실행 루프 (공용 훅 사용)
+  // 1) 자동 스크롤(메트로놈) 모드 실행 루프 (공용 훅 + 분할 음 N등분 순차 재생)
   useJeongganAutoPlayer({
     isPlaying: practiceMode === 'auto' && isAutoPlaying,
     isCompleted,
@@ -155,10 +231,18 @@ export function SongPracticeTab({
           idx % selectedScore.beatsPerMeasure === 0,
         );
       }
+      const cell = selectedScore.cells[idx];
+      if (cell && cell.note) {
+        playCellSequence(cell, idx, bpm, {
+          engine: synthRef.current,
+          withAudio: true,
+        });
+      }
     },
     onProgressChange: setBeatProgress,
     onAdvanceCell: setActiveIndex,
     onComplete: () => {
+      stopCellSequence();
       setIsAutoPlaying(false);
       setIsCompleted(true);
       onSongComplete?.(selectedScore.title);
@@ -251,18 +335,11 @@ export function SongPracticeTab({
     ],
   );
 
-  const handleToggleMiniHole = (holeIdx: number) => {
-    const nextHoles = [...miniHoles] as HoleStates;
-    nextHoles[holeIdx] = !nextHoles[holeIdx];
-    setMiniHoles(nextHoles);
-
-    const matched = matchNoteByHoles(nextHoles);
-    if (matched) {
-      handlePlayVirtualNote(matched.id);
-    }
-  };
+  playVirtualRef.current = handlePlayVirtualNote;
 
   const handleSelectSong = (songId: string) => {
+    stopModelPlayback();
+    stopCellSequence();
     setIsAutoPlaying(false);
     setBeatProgress(0);
     setSelectedScoreId(songId);
@@ -277,6 +354,8 @@ export function SongPracticeTab({
   };
 
   const handleReset = () => {
+    stopModelPlayback();
+    stopCellSequence();
     setIsAutoPlaying(false);
     setBeatProgress(0);
     const first = findNextPlayableIndex(selectedScore.cells, -1);
@@ -290,9 +369,9 @@ export function SongPracticeTab({
     : Math.max(1, playableIndices.indexOf(activeIndex) + 1);
 
   return (
-    <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* 왼쪽(메인): 연습곡 선택 + 모드 전환 + 대형 정간보(井 형태) 악보 */}
-      <div className="space-y-5 lg:col-span-8">
+    <section className="grid grid-cols-1 gap-6 lg:grid-cols-[2fr_3fr]">
+      {/* 왼쪽(40%): 연습곡 선택 + 모드 전환 + 정간보(井 형태) 악보 */}
+      <div className="space-y-5">
         <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           {/* 상단 제목 및 연주 모드 선택 */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
@@ -345,34 +424,86 @@ export function SongPracticeTab({
             </div>
           </div>
 
-          {/* 연습곡 선택 버튼 리스트 (JSON 데이터 기반) */}
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            {DANSO_SAMPLE_SCORES.map((song) => {
-              const isSelected = song.id === selectedScore.id;
-              return (
-                <button
-                  key={song.id}
-                  type="button"
-                  onClick={() => handleSelectSong(song.id)}
-                  className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
-                    isSelected
-                      ? 'border-bamboo-600 bg-bamboo-600 text-white shadow-xs'
-                      : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
-                  }`}
-                >
-                  {song.title}
-                </button>
-              );
-            })}
+          {/* 연습곡 선택 + 모범 연주 전체 듣기 & BPM 바 */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {DANSO_SAMPLE_SCORES.map((song) => {
+                const isSelected = song.id === selectedScore.id;
+                return (
+                  <button
+                    key={song.id}
+                    type="button"
+                    onClick={() => handleSelectSong(song.id)}
+                    className={`rounded-xl border px-3.5 py-2 text-xs font-semibold transition-all ${
+                      isSelected
+                        ? 'border-bamboo-600 bg-bamboo-600 text-white shadow-xs'
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
+                    }`}
+                  >
+                    {song.title}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 모범 연주 전체 듣기 (▶ / ■) + BPM 슬라이더 */}
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => void toggleModelPlayback()}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-bold text-white transition-colors ${
+                  isModelPlaying
+                    ? 'bg-rose-600 hover:bg-rose-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {isModelPlaying ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    정지
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    전체 듣기
+                  </>
+                )}
+              </button>
+
+              <label className="flex items-center gap-1.5 font-bold text-stone-700">
+                <span>
+                  BPM {bpm}{' '}
+                  <em className="not-italic text-[10px] font-medium text-stone-500">
+                    ({bpm < 72 ? '느리게' : bpm > 98 ? '빠르게' : '보통'})
+                  </em>
+                </span>
+                <input
+                  type="range"
+                  min={50}
+                  max={130}
+                  step={2}
+                  value={bpm}
+                  onChange={(e) => setBpm(Number(e.target.value))}
+                  className="w-20 accent-emerald-600"
+                />
+              </label>
+
+              {isModelPlaying && (
+                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700 shadow-2xs">
+                  합주 가능
+                </span>
+              )}
+            </div>
           </div>
 
           {/* 모드별 컨트롤 바 */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-xs">
             {practiceMode === 'auto' ? (
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
+                    stopModelPlayback();
                     if (isCompleted) handleReset();
                     setIsAutoPlaying((prev) => !prev);
                   }}
@@ -411,19 +542,6 @@ export function SongPracticeTab({
                   )}
                   <span>메트로놈 소리</span>
                 </button>
-
-                <label className="flex items-center gap-2 font-bold text-stone-700">
-                  <span>BPM {bpm}</span>
-                  <input
-                    type="range"
-                    min={50}
-                    max={130}
-                    step={2}
-                    value={bpm}
-                    onChange={(e) => setBpm(Number(e.target.value))}
-                    className="w-24 accent-sky-600"
-                  />
-                </label>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2.5">
@@ -524,17 +642,31 @@ export function SongPracticeTab({
               embedded
               score={selectedScore}
               activeCellIndex={isCompleted ? null : activeIndex}
+              activeSubHighlight={
+                isModelPlaying ? modelSubHighlight : subHighlight
+              }
               beatProgress={beatProgress}
               isBeatPlaying={practiceMode === 'auto' && isAutoPlaying}
               isCompleted={isCompleted}
-              onSelectNote={(yulmyeong, idx) => {
+              onSelectCell={(cell, idx) => {
+                stopModelPlayback();
                 setIsAutoPlaying(false);
                 setBeatProgress(0);
                 setIsCompleted(false);
                 setActiveIndex(idx);
-                void synthRef.current?.playSample({
-                  frequencyHz: getDansoFrequencyHz(yulmyeong, false),
-                  durationSec: 0.65,
+                playCellSequence(cell, idx, bpm, {
+                  engine: synthRef.current,
+                  withAudio: true,
+                });
+              }}
+              onSelectSubNote={(yulmyeong, idx, tokenIndex) => {
+                stopModelPlayback();
+                setIsAutoPlaying(false);
+                setBeatProgress(0);
+                setIsCompleted(false);
+                setActiveIndex(idx);
+                playSingleSubNote(yulmyeong, idx, tokenIndex, {
+                  engine: synthRef.current,
                 });
               }}
             />
@@ -542,22 +674,22 @@ export function SongPracticeTab({
         </div>
       </div>
 
-      {/* 오른쪽(보조): 작은 가상 단소 & 현재 운지법 참고 패널 */}
-      <aside className="space-y-4 lg:col-span-4">
-        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+      {/* 오른쪽(60%): 확대/멀티터치 가상 단소 & 현재 운지법 패널 */}
+      <aside className="flex flex-col space-y-4">
+        <div className="flex flex-1 flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <div>
-              <h3 className="text-sm font-bold text-stone-900">
-                현재 운지법 &amp; 미니 가상 단소
+              <h3 className="text-base font-bold text-stone-900">
+                실물 확대 가상 단소 &amp; 운지 가이드
               </h3>
               <p className="text-xs text-stone-500">
-                운지가 헷갈릴 때 참고하거나 직접 눌러 연주해 보세요.
+                악기 크기 슬라이더(0.5~2.0x)와 멀티터치로 편하게 연주해 보세요.
               </p>
             </div>
             <img
               src="/fairy.png"
               alt="단소 요정"
-              className="h-10 w-10 object-contain"
+              className="h-11 w-11 object-contain"
             />
           </div>
 
@@ -636,21 +768,32 @@ export function SongPracticeTab({
             )}
           </div>
 
-          {/* 미니 가상 단소 (컴팩트 3D 대나무 + 5지공 터치 + 청성 역취 호흡 전환) */}
-          <div className="mt-4 flex items-center justify-around gap-4 rounded-xl bg-hanji p-4">
-            <DansoTube
-              size="sm"
-              holes={miniHoles}
-              isBlowing={miniYeokchwi}
-              showBreathFlow={miniYeokchwi}
-              onToggleHole={handleToggleMiniHole}
-            />
+          {/* 60% 영역을 채우는 가상 단소(슬라이더 확대 + overflow: auto + touch-action: none) + 원터치 단축 바 */}
+          <div className="mt-4 flex flex-1 flex-col gap-4 xl:flex-row">
+            <ScaledDansoStage
+              scale={dansoScale}
+              onScaleChange={setDansoScale}
+              containerClassName="min-h-[58vh]"
+            >
+              <DansoTube
+                size="zoom"
+                holes={miniHoles}
+                isBlowing={miniYeokchwi}
+                showBreathFlow={miniYeokchwi}
+                showBackLabel
+                showFrontLabels
+                onToggleHole={toggleMiniHole}
+                onHolePointerDown={handleHolePointerDown}
+                onHolePointerUp={handleHolePointerUp}
+                onHolePointerLeave={handleHolePointerLeave}
+              />
+            </ScaledDansoStage>
 
-            {/* 빠른 5음 원터치 연주 버튼 */}
-            <div className="flex flex-1 flex-col gap-1.5">
+            {/* 빠른 5음 원터치 연주 & 평취/청성 전환 */}
+            <div className="flex shrink-0 flex-col gap-2 xl:w-44">
               <div className="flex items-center justify-between gap-1">
                 <p className="text-[11px] font-bold text-stone-600">
-                  미니 단소 터치
+                  원터치 율명
                 </p>
                 <button
                   type="button"
@@ -664,36 +807,35 @@ export function SongPracticeTab({
                   {miniYeokchwi ? '청성(입김 세게)' : '평취(기본음)'}
                 </button>
               </div>
-              {DANSO_NOTES.map((note) => {
-                const isTarget = note.id === targetNoteMeta?.baseId;
-                const displayWestern = getDansoFrequencyHz(
-                  note.id,
-                  miniYeokchwi,
-                );
-                return (
-                  <button
-                    key={note.id}
-                    type="button"
-                    onClick={() => {
-                      setMiniHoles([...note.holes] as HoleStates);
-                      handlePlayVirtualNote(note.id);
-                    }}
-                    className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition-all active:scale-95 ${
-                      isTarget
-                        ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-400/40'
-                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-                    }`}
-                  >
-                    <span>
-                      {miniYeokchwi ? `청${note.id}` : note.id} (
-                      {miniYeokchwi ? `氵${note.hanja}` : note.hanja})
-                    </span>
-                    <span className="text-[10px] font-medium text-stone-500">
-                      {Math.round(displayWestern)}Hz
-                    </span>
-                  </button>
-                );
-              })}
+              <div className="grid grid-cols-5 gap-1.5 xl:grid-cols-1">
+                {DANSO_NOTES.map((note) => {
+                  const isTarget = note.id === targetNoteMeta?.baseId;
+                  const freqHz = getDansoFrequencyHz(note.id, miniYeokchwi);
+                  return (
+                    <button
+                      key={note.id}
+                      type="button"
+                      onClick={() => {
+                        setMiniHoles([...note.holes] as HoleStates);
+                        handlePlayVirtualNote(note.id);
+                      }}
+                      className={`flex flex-col items-center justify-between rounded-xl border px-2.5 py-2 text-xs font-bold transition-all active:scale-95 xl:flex-row ${
+                        isTarget
+                          ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-400/40'
+                          : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                      }`}
+                    >
+                      <span>
+                        {miniYeokchwi ? `청${note.id}` : note.id} (
+                        {miniYeokchwi ? `氵${note.hanja}` : note.hanja})
+                      </span>
+                      <span className="text-[10px] font-medium text-stone-500">
+                        {Math.round(freqHz)}Hz
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>

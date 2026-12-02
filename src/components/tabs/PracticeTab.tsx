@@ -5,6 +5,10 @@ import {
   getBaseYulmyeong,
   getDansoFrequencyHz,
 } from '../../constants/dansoNotes';
+import {
+  buildCellSubEvents,
+  type JeongganCell,
+} from '../../constants/dansoScores';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
 import type {
   DansoScoreYulmyeong,
@@ -95,6 +99,14 @@ export function PracticeTab({
       durationSec: 0.65,
     });
   }, []);
+
+  const handlePreviewCell = useCallback(
+    (cell: JeongganCell, cellDurationSec: number) => {
+      const events = buildCellSubEvents(cell, cellDurationSec);
+      void previewSynthRef.current?.playScheduledSequence(events);
+    },
+    [],
+  );
 
   return (
     <div className="space-y-6">
@@ -300,6 +312,7 @@ export function PracticeTab({
         liveMatchedNote={liveScoreMatchedNote}
         onTargetNoteChange={(note) => setTargetNoteId(getBaseYulmyeong(note))}
         onPreviewNote={handlePreviewNote}
+        onPreviewCell={handlePreviewCell}
         onSongComplete={onSongComplete}
       />
 

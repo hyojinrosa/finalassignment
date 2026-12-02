@@ -23,6 +23,9 @@ import {
 interface RealtimeFingeringRecognizerProps {
   onCameraActiveChange?: (isActive: boolean) => void;
   onCoveredHolesChange?: (holes: HoleStates) => void;
+  onHandsCountChange?: (count: number) => void;
+  /** true이면 카메라 위에 반투명 가상 단소 실루엣과 손가락 가이드 라인을 겹쳐 표시 (Air-Danso 모드) */
+  airDansoOverlay?: boolean;
 }
 
 const VIDEO_WIDTH = 640;
@@ -36,6 +39,8 @@ const VIDEO_HEIGHT = 480;
 export function RealtimeFingeringRecognizer({
   onCameraActiveChange,
   onCoveredHolesChange,
+  onHandsCountChange,
+  airDansoOverlay = false,
 }: RealtimeFingeringRecognizerProps) {
   const webcamRef = useRef<Webcam | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -44,6 +49,7 @@ export function RealtimeFingeringRecognizer({
   const isSendingRef = useRef(false);
   const radiusScaleRef = useRef(1);
   const thumbThresholdRef = useRef(DEFAULT_THUMB_THRESHOLD);
+  const airDansoOverlayRef = useRef(airDansoOverlay);
   const smootherRef = useRef(
     new FingeringSmoother({ windowSize: 4, emaAlpha: 0.45 }),
   );
@@ -66,6 +72,7 @@ export function RealtimeFingeringRecognizer({
 
   radiusScaleRef.current = radiusScale;
   thumbThresholdRef.current = thumbThreshold;
+  airDansoOverlayRef.current = airDansoOverlay;
 
   const drawVirtualHolesOnCanvas = useCallback(
     (ctx: CanvasRenderingContext2D, holesState: HoleStates, scale: number) => {
@@ -135,12 +142,13 @@ export function RealtimeFingeringRecognizer({
         mirrorLandmarks,
       );
 
-      // 1공(3D 엄지 4↔5 거리) + 2~5공(2D 터치) 원시 판정
+      // 1공(3D 엄지 4↔5 거리 + 허공 운지 시 가상 1공) + 2~5공(2D 터치) 원시 판정
       const metrics = detectCoveredHolesWithMetrics(mirroredHands, {
         holes: DEFAULT_VIRTUAL_HOLES,
         aspectRatio: canvas.width / canvas.height,
         radiusScale: radiusScaleRef.current,
         thumbThreshold: thumbThresholdRef.current,
+        allowVirtualHole0Touch: airDansoOverlayRef.current,
       });
 
       // 최근 프레임 이동평균 + EMA + 디바운싱 스무딩 적용
@@ -205,6 +213,10 @@ export function RealtimeFingeringRecognizer({
   useEffect(() => {
     onCameraActiveChange?.(isCameraOn);
   }, [isCameraOn, onCameraActiveChange]);
+
+  useEffect(() => {
+    onHandsCountChange?.(detectedHandsCount);
+  }, [detectedHandsCount, onHandsCountChange]);
 
   // 카메라 활성화 시 프레임 루프 실행
   useEffect(() => {
@@ -352,9 +364,60 @@ export function RealtimeFingeringRecognizer({
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
 
-        {/* 중앙 단소 가이드 바 (시각 보조) */}
-        {isCameraOn && (
-          <div className="pointer-events-none absolute inset-y-[16%] left-1/2 w-10 -translate-x-1/2 rounded-full border border-amber-300/40 bg-amber-100/10" />
+        {/* 중앙 단소 가이드: Air-Danso 모드에서는 반투명 3D 대나무 단소 + 손가락 가이드 라인 오버레이 */}
+        {airDansoOverlay ? (
+          <div className="pointer-events-none absolute inset-0 z-10">
+            {/* 반투명 가상 대나무 단소 몸체 */}
+            <div
+              className="absolute inset-y-[12%] left-1/2 w-14 -translate-x-1/2 rounded-t-xl rounded-b-3xl border-2 border-amber-300/65 shadow-[0_0_24px_rgba(251,191,36,0.25)] backdrop-blur-[1px]"
+              style={{
+                background:
+                  'linear-gradient(90deg, rgba(139,94,27,0.34) 0%, rgba(241,218,154,0.42) 48%, rgba(109,71,16,0.34) 100%)',
+              }}
+            >
+              {/* 반투명 U자 취구 */}
+              <div className="mx-auto -mt-0.5 h-4 w-7 rounded-b-full border-x-2 border-b-2 border-amber-200/80 bg-stone-950/45" />
+              {/* 반투명 대나무 마디선 */}
+              {[22, 54, 86].map((mTop) => (
+                <div
+                  key={mTop}
+                  style={{ top: `${mTop}%` }}
+                  className="absolute -inset-x-[2px] h-1.5 -translate-y-1/2 rounded-full border-y border-amber-200/50 bg-amber-300/25"
+                />
+              ))}
+            </div>
+
+            {/* 손가락 가이드 수평 점선 (제1공~제5공 위치 안내) */}
+            {DEFAULT_VIRTUAL_HOLES.map((hole) => {
+              const isClosed = coveredHoles[hole.index];
+              return (
+                <div
+                  key={`guide-${hole.index}`}
+                  style={{ top: `${hole.y * 100}%` }}
+                  className="absolute inset-x-0 flex -translate-y-1/2 items-center"
+                >
+                  <div
+                    className={`h-[1px] flex-1 border-t border-dashed ${
+                      isClosed ? 'border-emerald-400/75' : 'border-amber-200/40'
+                    }`}
+                  />
+                  <span
+                    className={`mr-3 rounded-full px-2 py-0.5 text-[10px] font-bold backdrop-blur-xs ${
+                      isClosed
+                        ? 'bg-emerald-500/85 text-white'
+                        : 'bg-stone-950/55 text-amber-100'
+                    }`}
+                  >
+                    {hole.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          isCameraOn && (
+            <div className="pointer-events-none absolute inset-y-[16%] left-1/2 w-10 -translate-x-1/2 rounded-full border border-amber-300/40 bg-amber-100/10" />
+          )
         )}
 
         {/* 시각적 디버깅 패널 (화면 우측 상단 모서리 신호등 HUD) */}
