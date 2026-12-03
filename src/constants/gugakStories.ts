@@ -1,5 +1,3 @@
-import type { PreviewJangdanKind } from '../utils/samulnoriAudio';
-
 export type LegacyStoryVisualType =
   | 'bamboo-harvest'
   | 'bamboo-carving'
@@ -48,14 +46,9 @@ export interface StoryScene {
   visualType: StoryVisualType;
   caption: string;
   docentLine: string;
-  soundCue?: {
-    kind: 'jangdan' | 'samulnori-pair' | 'samulnori-ensemble';
-    jangdan?: PreviewJangdanKind;
-    label: string;
-  };
 }
 
-export interface GugakStoryData {
+export interface GugakStoryItem {
   id: string;
   title: string;
   subtitle: string;
@@ -70,7 +63,7 @@ export interface GugakStoryData {
   scenes: StoryScene[];
 }
 
-export const NEW_GUGAK_STORIES: GugakStoryData[] = [
+export const NEW_GUGAK_STORIES: GugakStoryItem[] = [
   {
     id: 'origin-of-yulmyeong',
     title: '율명은 어떻게 만들어졌을까?',
@@ -203,11 +196,6 @@ export const NEW_GUGAK_STORIES: GugakStoryData[] = [
           "'덩-덩-쿵따쿵' 3박자 리듬으로 아리랑, 도라지타령처럼 밝고 경쾌해요.",
         docentLine:
           '첫 번째는 세마치장단! 덩, 덩, 쿵따쿵 하고 경쾌하게 흘러가서 아리랑이나 도라지타령에 딱 어울려.',
-        soundCue: {
-          kind: 'jangdan',
-          jangdan: 'semachi',
-          label: '세마치 장구 소리 듣기',
-        },
       },
       {
         id: 'jd-3',
@@ -217,11 +205,6 @@ export const NEW_GUGAK_STORIES: GugakStoryData[] = [
           "'덩 기덕 쿵 더러러러' 여유롭고 둥글게 흔들리며 흥겨운 춤을 부르는 장단이에요.",
         docentLine:
           '두 번째는 굿거리장단! 덩 기덕 쿵 더러러러 하며 어깨가 절로 들썩이는 멋스럽고 여유로운 장단이야.',
-        soundCue: {
-          kind: 'jangdan',
-          jangdan: 'gutgeori',
-          label: '굿거리 장구 소리 듣기',
-        },
       },
       {
         id: 'jd-4',
@@ -231,11 +214,6 @@ export const NEW_GUGAK_STORIES: GugakStoryData[] = [
           '빠르고 힘차게 몰아쳐서 군밤타령이나 잔치 마당에서 신명을 터뜨려요.',
         docentLine:
           '마지막은 자진모리장단! 빠르고 힘찬 리듬으로 듣기만 해도 손뼉 치고 싶어지는 흥의 절정이지!',
-        soundCue: {
-          kind: 'jangdan',
-          jangdan: 'jajinmori',
-          label: '자진모리 장구 소리 듣기',
-        },
       },
     ],
   },
@@ -371,10 +349,6 @@ export const NEW_GUGAK_STORIES: GugakStoryData[] = [
           "꽹과리를 치는 '상쇠'가 시작과 빠르기를 지휘하고, 장구는 빗줄기처럼 다채로운 리듬을 만들어요.",
         docentLine:
           '짜랑짜랑 번개 같은 꽹과리는 전체를 이끄는 상쇠 대장이고, 빗방울처럼 다채로운 장구는 춤추듯 리듬을 채워 줘!',
-        soundCue: {
-          kind: 'samulnori-pair',
-          label: '꽹과리 · 장구 소리 듣기',
-        },
       },
       {
         id: 'sm-3',
@@ -384,10 +358,6 @@ export const NEW_GUGAK_STORIES: GugakStoryData[] = [
           '북은 구름처럼 묵직하게 중심을 잡아주고, 징은 바람처럼 깊은 울림으로 모든 악기를 하나로 묶어줘요.',
         docentLine:
           '둥둥 울리는 북은 구름처럼 든든히 중심을 잡고, 웅 하고 울리는 징은 따뜻한 바람처럼 네 악기를 포근히 감싸 준단다.',
-        soundCue: {
-          kind: 'samulnori-pair',
-          label: '북 · 징 소리 듣기',
-        },
       },
       {
         id: 'sm-4',
@@ -397,10 +367,6 @@ export const NEW_GUGAK_STORIES: GugakStoryData[] = [
           '네 악기가 서로 양보하고 어우러질 때 폭발적인 신명의 사물놀이 합주가 완성돼요.',
         docentLine:
           '네 친구가 각자의 개성을 살려 어울릴 때 엄청난 에너지가 터져 나오지! 아래 버튼으로 사물놀이 합주를 직접 들어 봐!',
-        soundCue: {
-          kind: 'samulnori-ensemble',
-          label: '사물놀이 합주 소리 듣기',
-        },
       },
     ],
   },

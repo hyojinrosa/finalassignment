@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Volume2, Sparkles } from 'lucide-react';
+import { CharacterImage } from '../common/CharacterImage';
 import type { StoryScene, NewStoryVisualType } from '../../constants/gugakStories';
 import type {
   PreviewJangdanKind,
@@ -208,10 +209,10 @@ export function NewStorySceneVisuals({
               <p className="mt-1 text-[11px] text-rose-300">박자(길이) 표시 없음</p>
             </div>
             <span className="text-2xl animate-pulse">💡</span>
-            <img
+            <CharacterImage
               src="/sejong.png"
               alt="꼬마 세종대왕"
-              className="h-24 w-24 animate-float-slow object-contain drop-shadow-md"
+              wrapperClassName="h-24 w-24 rounded-2xl bg-amber-50/90 p-1.5 shadow-md animate-float-slow"
             />
           </div>
           <p className="rounded-full bg-amber-400/20 px-3 py-1 text-xs font-semibold text-amber-100">
@@ -302,10 +303,10 @@ export function NewStorySceneVisuals({
       return (
         <div className="flex flex-col items-center gap-3 px-4">
           <div className="relative flex items-center gap-3">
-            <img
+            <CharacterImage
               src="/janggu_girl.png"
               alt="장구 소녀"
-              className="h-24 w-24 animate-bounce object-contain"
+              wrapperClassName="h-24 w-24 drop-shadow-md animate-bounce"
             />
             <div className="flex flex-col gap-1.5">
               <span className="rounded-full bg-rose-500/40 px-3 py-1 text-sm font-black text-white">
@@ -451,10 +452,10 @@ export function NewStorySceneVisuals({
     case 'string-instruments':
       return (
         <div className="flex w-full max-w-md items-center gap-3 px-4">
-          <img
+          <CharacterImage
             src="/gayageum.png"
             alt="가야금 친구"
-            className="h-24 w-24 shrink-0 animate-float-slow object-contain"
+            wrapperClassName="h-24 w-24 shrink-0 drop-shadow-md animate-float-slow"
           />
           <div className="grid flex-1 gap-1.5">
             {[
@@ -481,10 +482,10 @@ export function NewStorySceneVisuals({
     case 'percussion-instruments':
       return (
         <div className="flex items-center gap-3 px-4">
-          <img
+          <CharacterImage
             src="/janggu_girl.png"
             alt="장구 친구"
-            className="h-24 w-24 animate-wiggle object-contain"
+            wrapperClassName="h-24 w-24 drop-shadow-md animate-wiggle"
           />
           <div className="space-y-1.5 text-left">
             <div className="rounded-xl border border-rose-300/45 bg-rose-500/20 px-3 py-1.5 text-xs">
@@ -497,10 +498,10 @@ export function NewStorySceneVisuals({
               <strong className="text-yellow-200">꽹과리</strong> · 짜랑짜랑 시원한 쇳소리
             </div>
           </div>
-          <img
+          <CharacterImage
             src="/sogo_boy.png"
             alt="타악기 친구"
-            className="h-20 w-20 animate-bounce object-contain"
+            wrapperClassName="h-20 w-20 drop-shadow-md animate-bounce"
           />
         </div>
       );
@@ -624,94 +625,80 @@ export function NewStorySceneVisuals({
       );
 
     case 'samul-sangsoe-janggu':
+    case 'samul-buk-jing': {
+      const pairs: Record<
+        'samul-sangsoe-janggu' | 'samul-buk-jing',
+        Array<{
+          id: SamulnoriInstrument;
+          emoji: string;
+          title: string;
+          desc: string;
+          activeClass: string;
+          idleClass: string;
+        }>
+      > = {
+        'samul-sangsoe-janggu': [
+          {
+            id: 'kkwaenggwari',
+            emoji: '⚡',
+            title: '꽹과리 (상쇠)',
+            desc: '연주를 지휘하는 리더!',
+            activeClass: 'scale-105 border-yellow-300 bg-yellow-400 text-stone-900 shadow-lg',
+            idleClass: 'border-yellow-300/50 bg-yellow-500/20 text-white hover:bg-yellow-500/30',
+          },
+          {
+            id: 'janggu',
+            emoji: '🌧️',
+            title: '장구',
+            desc: '화려한 빗줄기 리듬!',
+            activeClass: 'scale-105 border-rose-300 bg-rose-400 text-stone-900 shadow-lg',
+            idleClass: 'border-rose-300/50 bg-rose-500/20 text-white hover:bg-rose-500/30',
+          },
+        ],
+        'samul-buk-jing': [
+          {
+            id: 'buk',
+            emoji: '☁️',
+            title: '북',
+            desc: '든든한 중심 저음!',
+            activeClass: 'scale-105 border-indigo-300 bg-indigo-400 text-stone-900 shadow-lg',
+            idleClass: 'border-indigo-300/50 bg-indigo-500/20 text-white hover:bg-indigo-500/30',
+          },
+          {
+            id: 'jing',
+            emoji: '💨',
+            title: '징',
+            desc: '모두를 감싸는 깊은 여운!',
+            activeClass: 'scale-105 border-sky-300 bg-sky-400 text-stone-900 shadow-lg',
+            idleClass: 'border-sky-300/50 bg-sky-500/20 text-white hover:bg-sky-500/30',
+          },
+        ],
+      };
+
       return (
         <div className="flex w-full max-w-md flex-col items-center gap-3 px-4">
           <div className="grid w-full grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => handlePlaySingle('kkwaenggwari')}
-              className={`flex flex-col items-center rounded-2xl border p-3 text-center transition-all ${
-                activeInst === 'kkwaenggwari'
-                  ? 'scale-105 border-yellow-300 bg-yellow-400 text-stone-900 shadow-lg'
-                  : 'border-yellow-300/50 bg-yellow-500/20 text-white hover:bg-yellow-500/30'
-              }`}
-            >
-              <span className="text-2xl">⚡</span>
-              <span className="mt-1 text-sm font-black">꽹과리 (상쇠)</span>
-              <span className="mt-0.5 text-[11px] opacity-90">
-                연주를 지휘하는 리더!
-              </span>
-              <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-0.5 text-[10px] font-bold">
-                <Volume2 className="h-3 w-3" /> 눌러서 듣기
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handlePlaySingle('janggu')}
-              className={`flex flex-col items-center rounded-2xl border p-3 text-center transition-all ${
-                activeInst === 'janggu'
-                  ? 'scale-105 border-rose-300 bg-rose-400 text-stone-900 shadow-lg'
-                  : 'border-rose-300/50 bg-rose-500/20 text-white hover:bg-rose-500/30'
-              }`}
-            >
-              <span className="text-2xl">🌧️</span>
-              <span className="mt-1 text-sm font-black">장구</span>
-              <span className="mt-0.5 text-[11px] opacity-90">
-                화려한 빗줄기 리듬!
-              </span>
-              <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-0.5 text-[10px] font-bold">
-                <Volume2 className="h-3 w-3" /> 눌러서 듣기
-              </span>
-            </button>
+            {pairs[scene.visualType].map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => handlePlaySingle(card.id)}
+                className={`flex flex-col items-center rounded-2xl border p-3 text-center transition-all ${
+                  activeInst === card.id ? card.activeClass : card.idleClass
+                }`}
+              >
+                <span className="text-2xl">{card.emoji}</span>
+                <span className="mt-1 text-sm font-black">{card.title}</span>
+                <span className="mt-0.5 text-[11px] opacity-90">{card.desc}</span>
+                <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-0.5 text-[10px] font-bold">
+                  <Volume2 className="h-3 w-3" /> 눌러서 듣기
+                </span>
+              </button>
+            ))}
           </div>
         </div>
       );
-
-    case 'samul-buk-jing':
-      return (
-        <div className="flex w-full max-w-md flex-col items-center gap-3 px-4">
-          <div className="grid w-full grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => handlePlaySingle('buk')}
-              className={`flex flex-col items-center rounded-2xl border p-3 text-center transition-all ${
-                activeInst === 'buk'
-                  ? 'scale-105 border-indigo-300 bg-indigo-400 text-stone-900 shadow-lg'
-                  : 'border-indigo-300/50 bg-indigo-500/20 text-white hover:bg-indigo-500/30'
-              }`}
-            >
-              <span className="text-2xl">☁️</span>
-              <span className="mt-1 text-sm font-black">북</span>
-              <span className="mt-0.5 text-[11px] opacity-90">
-                든든한 중심 저음!
-              </span>
-              <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-0.5 text-[10px] font-bold">
-                <Volume2 className="h-3 w-3" /> 눌러서 듣기
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handlePlaySingle('jing')}
-              className={`flex flex-col items-center rounded-2xl border p-3 text-center transition-all ${
-                activeInst === 'jing'
-                  ? 'scale-105 border-sky-300 bg-sky-400 text-stone-900 shadow-lg'
-                  : 'border-sky-300/50 bg-sky-500/20 text-white hover:bg-sky-500/30'
-              }`}
-            >
-              <span className="text-2xl">💨</span>
-              <span className="mt-1 text-sm font-black">징</span>
-              <span className="mt-0.5 text-[11px] opacity-90">
-                모두를 감싸는 깊은 여운!
-              </span>
-              <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-0.5 text-[10px] font-bold">
-                <Volume2 className="h-3 w-3" /> 눌러서 듣기
-              </span>
-            </button>
-          </div>
-        </div>
-      );
+    }
 
     case 'samul-ensemble':
       return (

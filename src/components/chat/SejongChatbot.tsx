@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { KeyRound, Send, X } from 'lucide-react';
 import { sejongChatService } from '../../services/sejongChatService';
 import type { ChatMessage } from '../../types/chat';
+import { CharacterImage } from '../common/CharacterImage';
 
 const QUICK_PROMPTS = [
   '중(仲) 운지법 알려줘',
@@ -97,10 +98,10 @@ export function SejongChatbot() {
           <div className="flex items-center justify-between border-b border-amber-200/80 bg-gradient-to-r from-amber-100 via-rose-100/90 to-amber-100 px-4 py-3">
             <div className="flex items-center gap-2.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-amber-300 bg-white p-0.5 shadow-xs">
-                <img
+                <CharacterImage
                   src="/sejong.png"
                   alt="세종대왕"
-                  className="h-9 w-9 object-contain"
+                  wrapperClassName="h-9 w-9"
                 />
               </div>
               <div>
@@ -245,10 +246,10 @@ export function SejongChatbot() {
           aria-label={isOpen ? '세종대왕 챗봇 닫기' : '세종대왕 챗봇 열기'}
           className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-amber-300 bg-gradient-to-br from-amber-100 via-rose-50 to-amber-200 p-1.5 shadow-lg transition-transform hover:scale-105 active:scale-95 animate-float-slow"
         >
-          <img
+          <CharacterImage
             src="/sejong.png"
             alt="세종대왕 챗봇"
-            className="h-full w-full object-contain drop-shadow-xs"
+            wrapperClassName="h-full w-full drop-shadow-xs"
           />
         </button>
       </div>

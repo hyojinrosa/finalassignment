@@ -5,7 +5,7 @@ export type JangguSide = 'left' | 'right';
 export interface JangguRipple {
   id: number;
   side: JangguSide;
-  kind: 'kung' | 'tta' | 'deong';
+  kind: 'kung' | 'deok' | 'deong';
 }
 
 interface JangguDrumPadProps {
@@ -21,7 +21,7 @@ interface JangguDrumPadProps {
 /**
  * 실제 전통 장구 모양을 가로 꽉 차게 구현한 멀티터치 타격 UI 컴포넌트.
  * - 왼쪽 절반: 궁편 (쿵 / 키보드 F)
- * - 오른쪽 절반: 채편 (따·기덕 / 키보드 J)
+ * - 오른쪽 절반: 채편 (덕 / 키보드 J)
  * - 양쪽 동시 터치 (또는 F+J): 합장단 '덩' 타격 연출
  */
 export function JangguDrumPad({
@@ -181,10 +181,10 @@ export function JangguDrumPad({
           </div>
         </button>
 
-        {/* 오른쪽 절반: 채편 (따·기덕 / 키보드 J) — 원반 중심을 정확히 전체 83.333%(Lane 2) 수직선에 정렬 */}
+        {/* 오른쪽 절반: 채편 (덕 / 키보드 J) — 원반 중심을 정확히 전체 83.333%(Lane 2) 수직선에 정렬 */}
         <button
           type="button"
-          aria-label="장구 오른쪽 채편 타격 (따/기덕, J키)"
+          aria-label="장구 오른쪽 채편 타격 (덕, J키)"
           style={{ touchAction: 'none' }}
           onPointerDown={(e) => handlePointerDown('right', e)}
           onPointerUp={handlePointerRelease}
@@ -207,8 +207,8 @@ export function JangguDrumPad({
             <span className="text-[11px] font-extrabold text-emerald-800">
               채편 (오른쪽)
             </span>
-            <span className="text-xl font-black tracking-tight sm:text-2xl">
-              따 · 기덕
+            <span className="text-2xl font-black tracking-tight sm:text-3xl">
+              덕
             </span>
             <span className="mt-0.5 rounded-full bg-stone-900/85 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
               키: J

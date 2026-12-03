@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { Award, Camera, Mic, Settings, Sparkles } from 'lucide-react';
 import type { MilestoneBadge } from '../../utils/userProgressStorage';
 import { FullscreenButton } from '../common/FullscreenButton';
+import { CharacterImage } from '../common/CharacterImage';
 
 interface HeaderProps {
   userName?: string;
@@ -31,10 +32,10 @@ export function Header({
               className="absolute inset-0 rounded-full border-2 border-dashed border-amber-400/70 animate-spin"
               style={{ animationDuration: '6s' }}
             />
-            <img
+            <CharacterImage
               src="/sogo_boy.png"
               alt="상모 돌리는 소고 소년"
-              className="relative z-10 h-11 w-11 object-contain drop-shadow-xs animate-wiggle"
+              wrapperClassName="relative z-10 h-11 w-11 drop-shadow-xs animate-wiggle"
             />
           </div>
           <div>

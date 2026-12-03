@@ -1,3 +1,5 @@
+import { CharacterImage } from './CharacterImage';
+
 interface TigerCheerMascotProps {
   message: string;
 }
@@ -11,11 +13,11 @@ export function TigerCheerMascot({ message }: TigerCheerMascotProps) {
       <span className="rounded-2xl border border-amber-200 bg-white/95 px-3 py-1.5 text-xs font-extrabold text-amber-900 shadow-md">
         {message}
       </span>
-      <img
+      <CharacterImage
         src="/tiger.png"
         alt="응원하는 아기 호랑이 마스코트"
-        className="h-20 w-20 object-contain drop-shadow-md animate-bounce"
-        style={{ animationDuration: '2.4s' }}
+        wrapperClassName="h-20 w-20 drop-shadow-md animate-bounce"
+        wrapperStyle={{ animationDuration: '2.4s' }}
       />
     </div>
   );

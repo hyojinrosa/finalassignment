@@ -1,5 +1,6 @@
 import { Award, RotateCcw, Target, X } from 'lucide-react';
 import type { JangdanPreset, JangguStroke } from '../../constants/jangdanPresets';
+import { CharacterImage } from '../common/CharacterImage';
 
 export interface NoteOutcome {
   groupIndex: number;
@@ -168,10 +169,10 @@ export function RhythmReportModal({
 
           {/* 약점 분석 피드백 + 가야금 타는 여인 */}
           <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50/80 p-4 animate-fade-in-up">
-            <img
+            <CharacterImage
               src="/gayageum.png"
               alt="칭찬하는 가야금 타는 여인"
-              className="relative z-10 h-16 w-16 shrink-0 object-contain drop-shadow-sm"
+              wrapperClassName="relative z-10 h-16 w-16 shrink-0 drop-shadow-sm"
             />
             <div>
               <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900">

@@ -15,13 +15,17 @@ import {
 import {
   JANGDAN_PRESETS,
   extractYouTubeVideoId,
+  formatJangdanGueumText,
   type JangdanId,
   type JangdanPreset,
   type JangguStroke,
   type RhythmGameMode,
 } from '../../constants/jangdanPresets';
 import { FolkTransportEngine } from '../../utils/folkBgmPlayer';
-import { JangdanAudioEngine } from '../../utils/jangdanEngine';
+import {
+  JangdanAudioEngine,
+  ToneJangdanPreviewEngine,
+} from '../../utils/jangdanEngine';
 import {
   BEAT_ONLY_DURATION_SEC,
   DEFAULT_FALLBACK_DURATION_SEC,
@@ -55,7 +59,7 @@ interface FallingBeatNote {
   id: number;
   stroke: ActiveStroke;
   gueum: string;
-  trackIndex: number; // 0: 쿵, 1: 덩, 2: 따
+  trackIndex: number; // 0: 쿵, 1: 덩, 2: 덕
   measureIndex: number;
   spawnTimeMs: number;
   targetTimeMs: number;
@@ -75,7 +79,7 @@ interface BurstParticle {
 
 const TRACK_INDEX_KUNG = 0;
 const TRACK_INDEX_DEONG = 1;
-const TRACK_INDEX_TTA = 2;
+const TRACK_INDEX_DEOK = 2;
 
 const STROKE_TRACKS: Array<{
   stroke: ActiveStroke;
@@ -96,7 +100,7 @@ const STROKE_TRACKS: Array<{
     noteClass: 'border-amber-300 bg-amber-500 text-white',
   },
   {
-    stroke: '따',
+    stroke: '덕',
     role: '채편 (오른쪽)',
     keyHint: 'J',
     noteClass: 'border-emerald-300 bg-emerald-500 text-white',
@@ -163,11 +167,15 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   const [isReportOpen, setIsReportOpen] = useState(false);
 
   const [activeStepIdx, setActiveStepIdx] = useState<number>(-1);
+  const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
+  const [previewActiveStepIdx, setPreviewActiveStepIdx] = useState<number>(-1);
+  const [previewRepeat, setPreviewRepeat] = useState<number>(1);
   const [shakeKey, setShakeKey] = useState(0);
   const [particles, setParticles] = useState<BurstParticle[]>([]);
   const [chuimsaeText, setChuimsaeText] = useState<string | null>(null);
 
   const jangdanAudioRef = useRef<JangdanAudioEngine | null>(null);
+  const previewEngineRef = useRef<ToneJangdanPreviewEngine | null>(null);
   const transportEngineRef = useRef<FolkTransportEngine | null>(null);
   const youtubePlayerRef = useRef<YouTubeAudioPlayerHandle | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -218,8 +226,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   useEffect(() => {
     const jangdan = new JangdanAudioEngine();
+    const previewEngine = new ToneJangdanPreviewEngine();
     const transportEngine = new FolkTransportEngine();
     jangdanAudioRef.current = jangdan;
+    previewEngineRef.current = previewEngine;
     transportEngineRef.current = transportEngine;
 
     return () => {
@@ -234,8 +244,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         pendingTapRef.current = null;
       }
       youtubePlayerRef.current?.stop();
+      previewEngine.dispose();
       transportEngine.dispose();
       jangdan.dispose();
+      previewEngineRef.current = null;
       transportEngineRef.current = null;
       jangdanAudioRef.current = null;
     };
@@ -247,6 +259,43 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     youtubePlayerRef.current?.setVolume(vol);
     transportEngineRef.current?.setBgmVolume(vol);
   }, [bgmVolume, useBgmForRound]);
+
+  // 장구 효과음 볼륨 변경 시 미리 듣기 출력 음량도 함께 반영
+  useEffect(() => {
+    previewEngineRef.current?.setVolume(sfxVolume);
+  }, [sfxVolume]);
+
+  const stopPreview = useCallback(() => {
+    previewEngineRef.current?.stopPreview();
+    setIsPreviewPlaying(false);
+    setPreviewActiveStepIdx(-1);
+    setPreviewRepeat(1);
+  }, []);
+
+  const togglePreview = useCallback(async () => {
+    if (isPreviewPlaying) {
+      stopPreview();
+      return;
+    }
+    setIsPreviewPlaying(true);
+    setPreviewActiveStepIdx(-1);
+    setPreviewRepeat(1);
+    await previewEngineRef.current?.startPreview(
+      selectedJangdan,
+      bpm,
+      sfxVolume,
+      (stepIdx, repeatNo) => {
+        setPreviewActiveStepIdx(stepIdx);
+        setPreviewRepeat(repeatNo);
+      },
+      () => {
+        setIsPreviewPlaying(false);
+        setPreviewActiveStepIdx(-1);
+        setPreviewRepeat(1);
+      },
+      2,
+    );
+  }, [bpm, isPreviewPlaying, selectedJangdan, sfxVolume, stopPreview]);
 
   const triggerChuimsae = useCallback((phrase?: string) => {
     if (chuimsaeTimerRef.current !== null) {
@@ -298,7 +347,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   /**
    * 현재 음원 길이(또는 2분 제한)와 Tone.Transport 진행 시점에 맞춰
-   * 선택한 장단의 구음(덩, 쿵, 따/기덕) 노트를 끊임없이 반복 생성(Loop)합니다.
+   * 선택한 장단의 구음(덩, 쿵, 덕) 노트를 끊임없이 반복 생성(Loop)합니다.
    * - 종료 직전(NOTE_SPAWN_CUTOFF_MS) 이후의 노트는 생성하지 않아 남은 노트를 깔끔히 처리하고 종료합니다.
    */
   const spawnMeasuresUpTo = useCallback(
@@ -439,17 +488,13 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     (stepCursor: number) => {
       const idx = stepCursor % selectedJangdan.pattern.length;
       const step = selectedJangdan.pattern[idx];
-      setActiveStepIdx(idx);
 
+      // 빈칸('') 박자에서는 구음 하이라이트를 이동하지 않고 직전 발음 칸에 유지
       if (step.stroke) {
+        setActiveStepIdx(idx);
         const vol = sfxVolumeRef.current;
         if (vol > 0.01) {
           jangdanAudioRef.current?.playStroke(step.stroke, 0.58 * vol);
-          if (step.gueum === '기덕' || step.gueum === '더러러러') {
-            window.setTimeout(() => {
-              jangdanAudioRef.current?.playStroke('따', 0.42 * vol);
-            }, 55);
-          }
           if (idx === 0) {
             jangdanAudioRef.current?.playKkwaenggwariAccent(0.14 * vol);
           }
@@ -469,6 +514,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   const startGame = useCallback(async () => {
     if (isStartingAudio) return;
+    stopPreview();
     setIsStartingAudio(true);
 
     try {
@@ -545,6 +591,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     isStartingAudio,
     selectedJangdan,
     spawnMeasuresUpTo,
+    stopPreview,
     useBgmForRound,
   ]);
 
@@ -568,7 +615,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   }, [resetGame]);
 
   const emitDrumRipple = useCallback(
-    (side: JangguSide, kind: 'kung' | 'tta' | 'deong') => {
+    (side: JangguSide, kind: 'kung' | 'deok' | 'deong') => {
       rippleIdRef.current += 1;
       const id = rippleIdRef.current;
       setDrumRipples((prev) => [...prev.slice(-8), { id, side, kind }]);
@@ -683,7 +730,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   /**
    * 멀티터치 및 120ms 동시 타격 허용 오차 판정:
    * - 왼쪽(Lane 0) 단독 = 쿵(TRACK_INDEX_KUNG = 0)
-   * - 오른쪽(Lane 2) 단독 = 따/기덕(TRACK_INDEX_TTA = 2)
+   * - 오른쪽(Lane 2) 단독 = 덕(TRACK_INDEX_DEOK = 2)
    * - 양쪽이 120ms 이내 간격으로 눌리면 가운데(Lane 1) '덩'(TRACK_INDEX_DEONG = 1)으로 합산 판정
    */
   const handleJangguSidePress = useCallback(
@@ -714,20 +761,20 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         // 같은 쪽을 연속 빠르게 누른 경우 직전 입력을 먼저 단독 타격으로 확정
         emitDrumRipple(
           prevPending.side,
-          prevPending.side === 'left' ? 'kung' : 'tta',
+          prevPending.side === 'left' ? 'kung' : 'deok',
         );
         triggerTrackHit(
-          prevPending.side === 'left' ? TRACK_INDEX_KUNG : TRACK_INDEX_TTA,
+          prevPending.side === 'left' ? TRACK_INDEX_KUNG : TRACK_INDEX_DEOK,
           prevPending.transportMs,
         );
       }
 
-      emitDrumRipple(side, side === 'left' ? 'kung' : 'tta');
+      emitDrumRipple(side, side === 'left' ? 'kung' : 'deok');
       const timerId = window.setTimeout(() => {
         if (pendingTapRef.current?.timerId !== timerId) return;
         pendingTapRef.current = null;
         triggerTrackHit(
-          side === 'left' ? TRACK_INDEX_KUNG : TRACK_INDEX_TTA,
+          side === 'left' ? TRACK_INDEX_KUNG : TRACK_INDEX_DEOK,
           pressTransportMs,
         );
       }, CHORD_WINDOW_MS);
@@ -857,7 +904,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     useBgmForRound,
   ]);
 
-  // 키보드 단축키: F = 궁편(쿵), J = 채편(따/기덕), F+J 동시(120ms 이내) = 덩 (+ 보조 1/A, 2/S, 3/D)
+  // 키보드 단축키: F = 궁편(쿵), J = 채편(덕), F+J 동시(120ms 이내) = 덩 (+ 보조 1/A, 2/S, 3/D)
   useEffect(() => {
     if (screen !== 'play') return undefined;
 
@@ -880,8 +927,8 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         triggerTrackHit(TRACK_INDEX_KUNG);
       } else if (key === '3' || key === 'd') {
         flashDrumSide('right');
-        emitDrumRipple('right', 'tta');
-        triggerTrackHit(TRACK_INDEX_TTA);
+        emitDrumRipple('right', 'deok');
+        triggerTrackHit(TRACK_INDEX_DEOK);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -896,6 +943,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   const handleModeChange = (nextMode: RhythmGameMode) => {
     if (nextMode === gameMode) return;
+    stopPreview();
     resetGame();
     setGameMode(nextMode);
     const matchingPresets =
@@ -909,6 +957,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   };
 
   const handleSelectJangdan = (preset: JangdanPreset) => {
+    stopPreview();
     resetGame();
     setSelectedJangdanId(preset.id);
     setBpm(preset.defaultBpm);
@@ -1028,7 +1077,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                     max={selectedJangdan.maxBpm}
                     step={2}
                     value={bpm}
-                    onChange={(e) => setBpm(Number(e.target.value))}
+                    onChange={(e) => {
+                      stopPreview();
+                      setBpm(Number(e.target.value));
+                    }}
                     className="w-24 accent-bamboo-600"
                   />
                 </label>
@@ -1073,6 +1125,69 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
               </div>
             </div>
 
+            {/* 구음 텍스트 중앙 표시 + 미리 듣기(2회 반복 후 자동 정지) 컨트롤 */}
+            <div className="flex flex-col items-center gap-2.5 rounded-xl border border-amber-200/80 bg-white px-4 py-3 text-center">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <span className="text-[11px] font-bold text-amber-800">
+                  {selectedJangdan.name} 구음 패턴
+                </span>
+                {isPreviewPlaying && (
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                    재생 중 ({previewRepeat}/2회)
+                  </span>
+                )}
+              </div>
+
+              <div
+                aria-label={`장단 구음: ${formatJangdanGueumText(selectedJangdan)}`}
+                className="flex flex-wrap items-center justify-center gap-1.5 font-mono text-base font-black sm:text-lg"
+              >
+                {selectedJangdan.pattern.map((step, idx) => {
+                  const token = step.gueum ?? step.stroke ?? '-';
+                  const isActive =
+                    isPreviewPlaying && previewActiveStepIdx === idx;
+                  return (
+                    <span
+                      key={`preview-text-${idx}`}
+                      className={`inline-flex min-w-[1.6rem] items-center justify-center rounded-lg px-1.5 py-0.5 transition-all duration-150 ${
+                        isActive
+                          ? step.intensity === 'strong'
+                            ? 'scale-125 bg-amber-500 text-white shadow-md ring-2 ring-amber-300'
+                            : 'scale-125 bg-emerald-500 text-white shadow-md ring-2 ring-emerald-300'
+                          : step.stroke
+                            ? 'text-stone-800'
+                            : 'text-stone-400'
+                      }`}
+                    >
+                      {token}
+                    </span>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void togglePreview()}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-bold shadow-xs transition-colors ${
+                  isPreviewPlaying
+                    ? 'bg-rose-600 text-white hover:bg-rose-700'
+                    : 'bg-amber-500 text-white hover:bg-amber-600'
+                }`}
+              >
+                {isPreviewPlaying ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    정지
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="h-3.5 w-3.5" />
+                    미리 듣기
+                  </>
+                )}
+              </button>
+            </div>
+
             <div
               className={`grid grid-cols-1 gap-2 ${
                 selectedJangdan.groups.length === 4
@@ -1099,7 +1214,9 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                     >
                       {group.steps.map((step, sIdx) => {
                         const globalIdx = baseOffset + sIdx;
-                        const label = step.gueum ?? step.stroke ?? '·';
+                        const label = step.gueum ?? step.stroke ?? '-';
+                        const isActive =
+                          isPreviewPlaying && previewActiveStepIdx === globalIdx;
                         return (
                           <div
                             key={globalIdx}
@@ -1110,9 +1227,13 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                                   ? 'text-[11px]'
                                   : 'text-xs'
                             } ${
-                              step.stroke
-                                ? 'border-stone-200 bg-stone-50 text-stone-800'
-                                : 'border-dashed border-stone-200 bg-white text-stone-300'
+                              isActive
+                                ? step.intensity === 'strong'
+                                  ? 'scale-105 border-amber-500 bg-amber-500 text-white shadow-sm'
+                                  : 'scale-105 border-emerald-500 bg-emerald-500 text-white shadow-sm'
+                                : step.stroke
+                                  ? 'border-stone-200 bg-stone-50 text-stone-800'
+                                  : 'border-dashed border-stone-200 bg-white text-stone-300'
                             }`}
                           >
                             {label}
@@ -1210,7 +1331,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-stone-500">
-                  판정선에 맞춰 장구의 궁편(F=쿵), 채편(J=따/기덕), 양손 동시(F+J=덩)를 치세요!
+                  판정선에 맞춰 장구의 궁편(F=쿵), 채편(J=덕), 양손 동시(F+J=덩)를 치세요!
                 </p>
               </div>
             </div>
@@ -1299,7 +1420,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                   {group.steps.map((step, sIdx) => {
                     const globalIdx = baseOffset + sIdx;
                     const isActive = activeStepIdx === globalIdx;
-                    const label = step.gueum ?? step.stroke ?? '·';
+                    const label = step.gueum ?? step.stroke ?? '-';
                     return (
                       <div
                         key={`play-step-${globalIdx}`}
@@ -1369,7 +1490,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
             </div>
           </div>
 
-          {/* 3트랙(쿵 / 덩 / 따) 노트 낙하 영역 + 하단 풀폭 실제 장구 타격 UI */}
+          {/* 3트랙(쿵 / 덩 / 덕) 노트 낙하 영역 + 하단 풀폭 실제 장구 타격 UI */}
           <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
             <div className="relative h-72 overflow-hidden bg-gradient-to-b from-stone-950 via-stone-900 to-amber-950/55">
               <div className="grid h-full grid-cols-3">
@@ -1425,7 +1546,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                 ),
               )}
 
-              {/* 떨어지는 구음 노트 (덩, 쿵, 따/기덕) — Tone.Transport 시간 동기화 */}
+              {/* 떨어지는 구음 노트 (덩, 쿵, 덕) — Tone.Transport 시간 동기화 */}
               {notes
                 .filter((n) => n.status === 'pending')
                 .map((note) => {
@@ -1485,7 +1606,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
               )}
             </div>
 
-            {/* 하단 풀폭 실제 장구 타격 인터페이스 (왼쪽: 궁편=쿵 / 오른쪽: 채편=따 / 동시=덩) */}
+            {/* 하단 풀폭 실제 장구 타격 인터페이스 (왼쪽: 궁편=쿵 / 오른쪽: 채편=덕 / 동시=덩) */}
             <JangguDrumPad
               onSidePress={handleJangguSidePress}
               leftPressed={leftPressed}

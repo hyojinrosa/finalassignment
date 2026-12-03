@@ -6,7 +6,7 @@ export type SamulnoriInstrument = 'kkwaenggwari' | 'janggu' | 'buk' | 'jing';
 interface PatternStep {
   delayMs: number;
   label: string;
-  stroke: '덩' | '쿵' | '따';
+  stroke: '덩' | '쿵' | '덕';
   gain?: number;
 }
 
@@ -14,31 +14,29 @@ const JANGDAN_PREVIEW_PATTERNS: Record<PreviewJangdanKind, PatternStep[]> = {
   semachi: [
     { delayMs: 0, label: '덩', stroke: '덩', gain: 1.0 },
     { delayMs: 560, label: '덩', stroke: '덩', gain: 0.9 },
-    { delayMs: 1120, label: '쿵', stroke: '쿵', gain: 0.85 },
-    { delayMs: 1400, label: '따', stroke: '따', gain: 0.95 },
-    { delayMs: 1680, label: '쿵', stroke: '쿵', gain: 0.85 },
+    { delayMs: 1120, label: '덕', stroke: '덕', gain: 0.95 },
+    { delayMs: 1400, label: '쿵', stroke: '쿵', gain: 0.85 },
+    { delayMs: 1680, label: '덕', stroke: '덕', gain: 0.9 },
     { delayMs: 2240, label: '덩!', stroke: '덩', gain: 1.05 },
   ],
   gutgeori: [
     { delayMs: 0, label: '덩', stroke: '덩', gain: 1.0 },
-    { delayMs: 420, label: '기덕', stroke: '따', gain: 0.8 },
+    { delayMs: 420, label: '덕', stroke: '덕', gain: 0.8 },
     { delayMs: 630, label: '쿵', stroke: '쿵', gain: 0.9 },
-    { delayMs: 920, label: '더', stroke: '따', gain: 0.65 },
-    { delayMs: 1050, label: '러', stroke: '따', gain: 0.7 },
-    { delayMs: 1180, label: '러', stroke: '따', gain: 0.75 },
-    { delayMs: 1380, label: '쿵', stroke: '쿵', gain: 0.9 },
-    { delayMs: 1750, label: '기덕', stroke: '따', gain: 0.85 },
-    { delayMs: 2000, label: '덩!', stroke: '덩', gain: 1.0 },
+    { delayMs: 920, label: '덕', stroke: '덕', gain: 0.75 },
+    { delayMs: 1150, label: '쿵', stroke: '쿵', gain: 0.85 },
+    { delayMs: 1380, label: '덩', stroke: '덩', gain: 0.95 },
+    { delayMs: 1750, label: '덕', stroke: '덕', gain: 0.85 },
+    { delayMs: 2000, label: '쿵', stroke: '쿵', gain: 0.9 },
   ],
   jajinmori: [
     { delayMs: 0, label: '덩', stroke: '덩', gain: 1.05 },
-    { delayMs: 260, label: '쿵', stroke: '쿵', gain: 0.85 },
-    { delayMs: 520, label: '쿵', stroke: '쿵', gain: 0.85 },
-    { delayMs: 780, label: '따', stroke: '따', gain: 0.95 },
-    { delayMs: 1040, label: '쿵', stroke: '쿵', gain: 0.9 },
-    { delayMs: 1300, label: '덩', stroke: '덩', gain: 1.05 },
-    { delayMs: 1560, label: '따', stroke: '따', gain: 0.95 },
-    { delayMs: 1820, label: '덩!', stroke: '덩', gain: 1.1 },
+    { delayMs: 520, label: '덕', stroke: '덕', gain: 0.9 },
+    { delayMs: 780, label: '쿵', stroke: '쿵', gain: 0.85 },
+    { delayMs: 1040, label: '덕', stroke: '덕', gain: 0.9 },
+    { delayMs: 1300, label: '쿵', stroke: '쿵', gain: 0.9 },
+    { delayMs: 1560, label: '덕', stroke: '덕', gain: 0.95 },
+    { delayMs: 1820, label: '쿵', stroke: '쿵', gain: 0.9 },
   ],
 };
 
@@ -191,7 +189,7 @@ export class SamulnoriAudioEngine {
       {
         delayMs: 840,
         inst: 'janggu',
-        action: () => this.jangdanEngine.playStroke('따', 0.9),
+        action: () => this.jangdanEngine.playStroke('덕', 0.9),
       },
       { delayMs: 1020, inst: 'buk', action: () => this.playBuk(1.0) },
       {

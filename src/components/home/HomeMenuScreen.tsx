@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Award,
   BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
   Edit3,
   Gamepad2,
   HandMetal,
@@ -20,6 +22,7 @@ import {
   type UserProgressData,
 } from '../../utils/userProgressStorage';
 import { FullscreenButton } from '../common/FullscreenButton';
+import { CharacterImage } from '../common/CharacterImage';
 
 interface HomeMenuScreenProps {
   progress: UserProgressData;
@@ -85,7 +88,7 @@ const MENU_CARDS: MenuCardConfig[] = [
   {
     path: '/rhythm',
     title: '장단 리듬 게임',
-    subtitle: '세마치·굿거리·자진모리 덩·쿵·따 구음 리듬 게임',
+    subtitle: '세마치·굿거리·자진모리 덩·쿵·덕 구음 리듬 게임',
     icon: Gamepad2,
     cardClasses:
       'border-violet-200 bg-gradient-to-br from-violet-50 to-purple-50/70 hover:border-violet-300 hover:shadow-violet-100/80',
@@ -95,6 +98,7 @@ const MENU_CARDS: MenuCardConfig[] = [
 
 export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
   const navigate = useNavigate();
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const displayName = progress.userName || '친구';
   const earnedBadges = getEarnedBadges(progress);
   const primaryBadge = getPrimaryBadge(progress);
@@ -110,10 +114,10 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
       <section className="relative overflow-hidden rounded-3xl border-2 border-amber-200/80 bg-gradient-to-r from-amber-100/80 via-rose-50 to-sky-100/80 p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <img
-              src="/mascot.svg"
+            <CharacterImage
+              src="/sorimaru_mascot.png"
               alt="소리마루 마스코트 캐릭터"
-              className="relative z-10 h-16 w-16 shrink-0 object-contain drop-shadow-sm animate-float-slow sm:h-20 sm:w-20"
+              wrapperClassName="relative z-10 h-16 w-16 shrink-0 drop-shadow-sm animate-float-slow sm:h-20 sm:w-20"
             />
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-white/85 px-3 py-1 text-xs font-bold text-amber-800 shadow-2xs">
@@ -156,15 +160,15 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
         </div>
       </section>
 
-      {/* 메인 2단 구성: 왼쪽 꼬마 세종대왕 가이드 + 5개 커다란 카드형 메뉴 + 오른쪽 나의 기록 */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="space-y-4 lg:col-span-8">
+      {/* 메인 2단 구성: 왼쪽 꼬마 세종대왕 가이드 + 6개 카드형 메뉴 + 오른쪽 나의 기록 */}
+      <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
+        <div className="flex flex-col space-y-4 lg:col-span-8">
           {/* 메뉴 가이드: 둥둥 떠다니는 꼬마 세종대왕 & 말풍선 */}
           <div className="relative flex items-center gap-3 rounded-3xl border-2 border-amber-200/80 bg-white/85 px-4 py-3 shadow-xs">
-            <img
+            <CharacterImage
               src="/sejong.png"
               alt="안내하는 꼬마 세종대왕"
-              className="relative z-10 h-16 w-16 shrink-0 object-contain drop-shadow-sm animate-bounce"
+              wrapperClassName="relative z-10 h-16 w-16 shrink-0 drop-shadow-sm animate-bounce"
             />
             <div className="relative rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs font-bold text-stone-700 sm:text-sm">
               “원하는 단소 수업을 골라 보시오! 어느 길로 떠나볼까?”
@@ -173,20 +177,17 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
 
           <section
             aria-label="학습 메뉴 선택"
-            className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+            className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:auto-rows-fr"
           >
-            {MENU_CARDS.map((card, index) => {
+            {MENU_CARDS.map((card) => {
               const Icon = card.icon;
-              const isFullWidthLast = index === MENU_CARDS.length - 1;
 
               return (
                 <button
                   key={card.path}
                   type="button"
                   onClick={() => navigate(card.path)}
-                  className={`group flex items-start gap-4 rounded-3xl border-2 p-5 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${card.cardClasses} ${
-                    isFullWidthLast ? 'sm:col-span-2' : ''
-                  }`}
+                  className={`group flex h-full w-full items-start gap-4 rounded-3xl border-2 p-5 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg ${card.cardClasses}`}
                 >
                   <span
                     className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl shadow-sm transition-transform group-hover:scale-105 ${card.iconBgClasses}`}
@@ -216,10 +217,11 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
         </div>
 
         {/* 오른쪽: 나의 기록 & 배지 도감 */}
-        <aside
-          aria-label="나의 학습 기록"
-          className="rounded-3xl border-2 border-amber-200/80 bg-gradient-to-b from-white to-amber-50/60 p-5 shadow-sm lg:col-span-4"
-        >
+        <div className="lg:relative lg:col-span-4">
+          <aside
+            aria-label="나의 학습 기록"
+            className="h-full overflow-y-auto rounded-3xl border-2 border-amber-200/80 bg-gradient-to-b from-white to-amber-50/60 p-5 shadow-sm lg:absolute lg:inset-0"
+          >
           <div className="flex items-center gap-2 border-b border-amber-100 pb-3">
             <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-400 text-white">
               <Trophy className="h-5 w-5" />
@@ -282,28 +284,47 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
               </div>
             </div>
 
-            {/* 최근 달성 배지 / 학습 현황 */}
+            {/* 최근 달성 배지 / 학습 현황 (접기/펼치기 아코디언, 기본 접힘) */}
             <div>
-              <h4 className="text-xs font-bold text-stone-700">
-                최근 학습 현황
-              </h4>
-              {progress.recentBadges.length > 0 ? (
-                <ul className="mt-2 space-y-1.5">
-                  {progress.recentBadges.map((badge) => (
-                    <li
-                      key={badge}
-                      className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800"
-                    >
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                      <span>{badge}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-white/80 p-3 text-xs text-stone-500">
-                  아직 기록이 없어요! 리듬 게임이나 악보 연습을 완료하면 여기에
-                  기록이 쌓입니다.
-                </p>
+              <button
+                type="button"
+                onClick={() => setIsHistoryOpen((prev) => !prev)}
+                aria-expanded={isHistoryOpen}
+                className="flex w-full items-center justify-between rounded-xl px-1 py-1 text-left transition-colors hover:bg-amber-100/50"
+              >
+                <span className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
+                  <span>최근 학습 현황</span>
+                  {progress.recentBadges.length > 0 && (
+                    <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                      {progress.recentBadges.length}
+                    </span>
+                  )}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-stone-500 transition-transform duration-200 ${
+                    isHistoryOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {isHistoryOpen && (
+                progress.recentBadges.length > 0 ? (
+                  <ul className="mt-2 space-y-1.5">
+                    {progress.recentBadges.map((badge) => (
+                      <li
+                        key={badge}
+                        className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800"
+                      >
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                        <span>{badge}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 rounded-xl border border-dashed border-stone-200 bg-white/80 p-3 text-xs text-stone-500">
+                    아직 기록이 없어요! 리듬 게임이나 악보 연습을 완료하면 여기에
+                    기록이 쌓입니다.
+                  </p>
+                )
               )}
             </div>
 
@@ -330,7 +351,8 @@ export function HomeMenuScreen({ progress, onEditName }: HomeMenuScreenProps) {
               )}
             </div>
           </div>
-        </aside>
+          </aside>
+        </div>
       </div>
     </div>
   );

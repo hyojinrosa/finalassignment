@@ -7,6 +7,7 @@ import { matchNoteByHoles } from '../../utils/fingeringDetection';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
 import { FullscreenButton } from '../common/FullscreenButton';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
+import { CharacterImage } from '../common/CharacterImage';
 
 interface PracticeTabProps {
   audioPitch: UseAudioPitchReturn;
@@ -91,10 +92,10 @@ export function PracticeTab({
                     💖✨
                   </span>
                 )}
-                <img
+                <CharacterImage
                   src="/fairy.png"
                   alt="단소 요정 운지 가이드"
-                  className={`relative z-10 h-11 w-11 object-contain transition-transform duration-300 ${isFingeringMatched || isPitchMatched
+                  wrapperClassName={`relative z-10 h-11 w-11 transition-transform duration-300 ${isFingeringMatched || isPitchMatched
                     ? 'scale-115 drop-shadow-[0_0_10px_rgba(244,114,182,0.7)]'
                     : ''
                     }`}

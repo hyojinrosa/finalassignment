@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import * as Tone from 'tone';
+import { CharacterImage } from '../common/CharacterImage';
 import {
   BookOpen,
   Bug,
@@ -793,10 +794,10 @@ export function SongPracticeTab({
           {/* 완주 축하 배너 */}
           {isCompleted && (
             <div className="mt-4 flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 p-3.5 text-emerald-800 animate-fade-in-up">
-              <img
+              <CharacterImage
                 src="/gayageum.png"
                 alt="축하하는 가야금 여인"
-                className="h-12 w-12 shrink-0 object-contain"
+                wrapperClassName="h-12 w-12 shrink-0"
               />
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
@@ -854,10 +855,10 @@ export function SongPracticeTab({
                 카메라 앞에서 손가락으로 가상 지공을 막아 소리를 내고 악보를 연주하세요.
               </p>
             </div>
-            <img
+            <CharacterImage
               src="/fairy.png"
               alt="단소 요정"
-              className="h-11 w-11 object-contain"
+              wrapperClassName="h-11 w-11 shrink-0"
             />
           </div>
 

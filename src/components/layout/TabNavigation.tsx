@@ -65,7 +65,7 @@ export const APP_TABS: TabItem[] = [
     id: 'rhythm',
     path: '/rhythm',
     label: '장단 리듬 게임',
-    description: '덩·쿵·따 장단 박자 게임',
+    description: '덩·쿵·덕 장단 박자 게임',
     icon: Gamepad2,
   },
 ];

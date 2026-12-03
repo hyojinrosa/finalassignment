@@ -1,3 +1,5 @@
+import { CharacterImage } from './CharacterImage';
+
 interface LoadingScreenProps {
   message?: string;
 }
@@ -16,15 +18,15 @@ export function LoadingScreen({
       className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-br from-rose-50 via-amber-50 to-sky-50 px-4 text-center"
     >
       <div className="relative z-10 flex items-end justify-center gap-4">
-        <img
+        <CharacterImage
           src="/tiger.png"
           alt="단소 부는 아기 호랑이"
-          className="h-28 w-28 object-contain drop-shadow-md animate-bounce sm:h-32 sm:w-32"
+          wrapperClassName="h-28 w-28 drop-shadow-md animate-bounce sm:h-32 sm:w-32"
         />
-        <img
+        <CharacterImage
           src="/rabbit.png"
           alt="장단 맞추는 한복 토끼"
-          className="h-28 w-28 object-contain drop-shadow-md animate-wiggle sm:h-32 sm:w-32"
+          wrapperClassName="h-28 w-28 drop-shadow-md animate-wiggle sm:h-32 sm:w-32"
         />
       </div>
 

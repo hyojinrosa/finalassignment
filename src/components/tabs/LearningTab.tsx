@@ -8,6 +8,7 @@ import {
 } from '../../constants/dansoNotes';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { FullscreenButton } from '../common/FullscreenButton';
+import { CharacterImage } from '../common/CharacterImage';
 import { DansoAnatomyViewer } from '../learning/DansoAnatomyViewer';
 import { GugakStoryGallery } from '../learning/GugakStoryGallery';
 
@@ -292,10 +293,10 @@ export function LearningTab({
 
             {/* 판소리 할아버지 명창의 국악 이론 팁 */}
             <div className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50/75 p-3.5">
-              <img
+              <CharacterImage
                 src="/grandpa.png"
                 alt="판소리 할아버지 명창 선생님"
-                className="relative z-10 h-14 w-14 shrink-0 object-contain drop-shadow-xs"
+                wrapperClassName="relative z-10 h-14 w-14 shrink-0 drop-shadow-xs"
               />
               <div className="text-xs leading-relaxed text-stone-700">
                 <p className="font-extrabold text-amber-900">
