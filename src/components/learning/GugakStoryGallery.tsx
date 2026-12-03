@@ -12,25 +12,26 @@ import {
   X,
 } from 'lucide-react';
 
-export interface StoryScene {
-  id: string;
-  heading: string;
-  visualType:
-    | 'bamboo-harvest'
-    | 'bamboo-carving'
-    | 'joseon-court'
-    | 'danso-sparkle'
-    | 'posture-45'
-    | 'lip-embouchure'
-    | 'belly-breath'
-    | 'pyeong-yeok'
-    | 'sejong-create'
-    | 'jeong-grid'
-    | 'read-order'
-    | 'yulmyeong-5';
-  caption: string;
-  docentLine: string;
-}
+import { Volume2, VolumeX } from 'lucide-react';
+import {
+  NEW_GUGAK_STORIES,
+  type StoryScene,
+  type StoryVisualType,
+} from '../../constants/gugakStories';
+import {
+  NewStorySceneVisuals,
+  isNewStoryVisualType,
+} from './NewStorySceneVisuals';
+import {
+  isSpeechSupported,
+  pauseSpeech,
+  resumeSpeech,
+  speakKorean,
+  stopSpeech,
+} from '../../utils/narrationTts';
+import { SamulnoriAudioEngine } from '../../utils/samulnoriAudio';
+
+export type { StoryScene, StoryVisualType };
 
 export interface GugakStoryItem {
   id: string;
@@ -190,6 +191,8 @@ export const GUGAK_STORIES: GugakStoryItem[] = [
     ],
   },
 ];
+
+GUGAK_STORIES.push(...NEW_GUGAK_STORIES);
 
 const SCENE_DURATION_MS = 4500;
 
@@ -420,6 +423,40 @@ export function GugakStoryGallery({
   const [sceneIndex, setSceneIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [hasCompletedModal, setHasCompletedModal] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const speechSupported = isSpeechSupported();
+  const audioEngineRef = useRef<SamulnoriAudioEngine | null>(null);
+  const lastSpokenKeyRef = useRef<string | null>(null);
+  const speechDoneKeyRef = useRef<string | null>(null);
+
+  const getAudioEngine = () => {
+    if (!audioEngineRef.current) {
+      audioEngineRef.current = new SamulnoriAudioEngine();
+    }
+    return audioEngineRef.current;
+  };
+
+  const toggleVoice = () => {
+    setVoiceEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        stopSpeech();
+        audioEngineRef.current?.stop();
+        lastSpokenKeyRef.current = null;
+        setIsSpeaking(false);
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      stopSpeech();
+      audioEngineRef.current?.dispose();
+      audioEngineRef.current = null;
+    };
+  }, []);
 
   const openStory = (story: GugakStoryItem) => {
     setActiveStory(story);
@@ -429,6 +466,9 @@ export function GugakStoryGallery({
   };
 
   const closeStory = () => {
+    stopSpeech();
+    audioEngineRef.current?.stop();
+    setIsSpeaking(false);
     setActiveStory(null);
     setIsPlaying(false);
   };
@@ -440,22 +480,104 @@ export function GugakStoryGallery({
     }
   };
 
-  // 숏폼 애니메이션 자동 재생 타이머
+  // 숏폼 애니메이션 + Web Speech 내레이션 동기화 타이머
   useEffect(() => {
-    if (!activeStory || !isPlaying || hasCompletedModal) return undefined;
+    if (!activeStory || hasCompletedModal) {
+      stopSpeech();
+      audioEngineRef.current?.stop();
+      lastSpokenKeyRef.current = null;
+      speechDoneKeyRef.current = null;
+      setIsSpeaking(false);
+      return undefined;
+    }
 
-    const timer = window.setTimeout(() => {
+    if (!isPlaying) {
+      if (voiceEnabled && speechSupported) {
+        pauseSpeech();
+      }
+      audioEngineRef.current?.stop();
+      setIsSpeaking(false);
+      return undefined;
+    }
+
+    const scene = activeStory.scenes[sceneIndex];
+    if (!scene) return undefined;
+
+    const sceneKey = `${activeStory.id}:${sceneIndex}`;
+    let advanceTimer: number | undefined;
+    let safetyTimer: number | undefined;
+
+    const advanceToNextScene = () => {
       if (sceneIndex < activeStory.scenes.length - 1) {
         setSceneIndex((prev) => prev + 1);
       } else {
         setIsPlaying(false);
         handleCompleteNow(activeStory);
       }
-    }, SCENE_DURATION_MS);
+    };
 
-    return () => window.clearTimeout(timer);
+    if (!voiceEnabled || !speechSupported) {
+      stopSpeech();
+      lastSpokenKeyRef.current = null;
+      speechDoneKeyRef.current = null;
+      setIsSpeaking(false);
+      advanceTimer = window.setTimeout(advanceToNextScene, SCENE_DURATION_MS);
+      return () => {
+        if (advanceTimer) window.clearTimeout(advanceTimer);
+      };
+    }
+
+    if (speechDoneKeyRef.current === sceneKey) {
+      setIsSpeaking(false);
+      advanceTimer = window.setTimeout(advanceToNextScene, 750);
+      return () => {
+        if (advanceTimer) window.clearTimeout(advanceTimer);
+      };
+    }
+
+    const estimatedMaxMs = Math.max(8500, scene.docentLine.length * 165);
+    safetyTimer = window.setTimeout(() => {
+      speechDoneKeyRef.current = sceneKey;
+      setIsSpeaking(false);
+      advanceToNextScene();
+    }, estimatedMaxMs);
+
+    if (lastSpokenKeyRef.current === sceneKey && resumeSpeech()) {
+      setIsSpeaking(true);
+      return () => {
+        if (advanceTimer) window.clearTimeout(advanceTimer);
+        if (safetyTimer) window.clearTimeout(safetyTimer);
+      };
+    }
+
+    lastSpokenKeyRef.current = sceneKey;
+    speechDoneKeyRef.current = null;
+    audioEngineRef.current?.stop();
+
+    speakKorean(scene.docentLine, {
+      rate: 0.98,
+      pitch: activeStory.docentName === '꼬마 세종대왕' ? 1.12 : 1.04,
+      onStart: () => setIsSpeaking(true),
+      onEnd: () => {
+        speechDoneKeyRef.current = sceneKey;
+        setIsSpeaking(false);
+        if (safetyTimer) window.clearTimeout(safetyTimer);
+        advanceTimer = window.setTimeout(advanceToNextScene, 750);
+      },
+      onError: () => {
+        speechDoneKeyRef.current = sceneKey;
+        setIsSpeaking(false);
+        if (safetyTimer) window.clearTimeout(safetyTimer);
+        advanceTimer = window.setTimeout(advanceToNextScene, SCENE_DURATION_MS);
+      },
+    });
+
+    return () => {
+      if (advanceTimer) window.clearTimeout(advanceTimer);
+      if (safetyTimer) window.clearTimeout(safetyTimer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeStory, sceneIndex, isPlaying, hasCompletedModal]);
+  }, [activeStory, sceneIndex, isPlaying, hasCompletedModal, voiceEnabled, speechSupported]);
 
   const scrollGallery = (dir: 'left' | 'right') => {
     const el = scrollContainerRef.current;
@@ -487,6 +609,30 @@ export function GugakStoryGallery({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleVoice}
+              aria-pressed={voiceEnabled}
+              title={voiceEnabled ? '음성 내레이션 끄기 (자막만 보기)' : '음성 내레이션 켜기'}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-colors ${
+                voiceEnabled
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-stone-300 bg-stone-100 text-stone-600 hover:bg-stone-200'
+              }`}
+            >
+              {voiceEnabled ? (
+                <>
+                  <Volume2 className="h-3.5 w-3.5" />
+                  음성 ON
+                </>
+              ) : (
+                <>
+                  <VolumeX className="h-3.5 w-3.5" />
+                  음성 OFF (음소거)
+                </>
+              )}
+            </button>
+
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-extrabold text-amber-900">
               <Award className="h-3.5 w-3.5 text-amber-600" />
               스티커 {earnedStickers.length}/{GUGAK_STORIES.length} · {learningXp} EXP
@@ -598,13 +744,21 @@ export function GugakStoryGallery({
         >
           <div className="relative w-full max-w-xl overflow-hidden rounded-3xl border border-white/15 bg-stone-900 text-white shadow-2xl">
             {/* 상단 숏폼 스토리 세그먼트 진행 바 */}
-            <div className="grid grid-cols-4 gap-1.5 px-4 pt-4">
+            <div
+              className="grid gap-1.5 px-4 pt-4"
+              style={{
+                gridTemplateColumns: `repeat(${activeStory.scenes.length}, minmax(0, 1fr))`,
+              }}
+            >
               {activeStory.scenes.map((scene, idx) => (
                 <button
                   key={scene.id}
                   type="button"
                   aria-label={`${idx + 1}번째 장면으로 이동`}
                   onClick={() => {
+                    stopSpeech();
+                    lastSpokenKeyRef.current = null;
+                    speechDoneKeyRef.current = null;
                     setSceneIndex(idx);
                     setHasCompletedModal(false);
                     setIsPlaying(true);
@@ -625,21 +779,48 @@ export function GugakStoryGallery({
             </div>
 
             {/* 헤더 */}
-            <div className="flex items-center justify-between px-5 pt-3 pb-2">
-              <div>
+            <div className="flex items-center justify-between gap-2 px-5 pt-3 pb-2">
+              <div className="min-w-0">
                 <span className="text-[11px] font-bold text-amber-300">
                   {activeStory.tag} · {sceneIndex + 1}/{activeStory.scenes.length}
                 </span>
-                <h3 className="text-lg font-extrabold">{activeStory.title}</h3>
+                <h3 className="truncate text-lg font-extrabold">
+                  {activeStory.title}
+                </h3>
               </div>
-              <button
-                type="button"
-                aria-label="영상 닫기"
-                onClick={closeStory}
-                className="rounded-xl bg-white/10 p-2 text-stone-300 hover:bg-white/20 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleVoice}
+                  aria-pressed={voiceEnabled}
+                  aria-label={voiceEnabled ? '음성 끄기 (음소거)' : '음성 켜기'}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                    voiceEnabled
+                      ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50 hover:bg-emerald-500/35'
+                      : 'bg-white/10 text-stone-300 ring-1 ring-white/20 hover:bg-white/20'
+                  }`}
+                >
+                  {voiceEnabled ? (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5" />
+                      음성 ON
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="h-3.5 w-3.5" />
+                      음소거
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="영상 닫기"
+                  onClick={closeStory}
+                  className="rounded-xl bg-white/10 p-2 text-stone-300 hover:bg-white/20 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {/* 메인 애니메이션 스테이지 + 도슨트 캐릭터 */}
@@ -648,7 +829,17 @@ export function GugakStoryGallery({
                 <p className="mb-2 text-sm font-extrabold text-amber-200">
                   {currentScene.heading}
                 </p>
-                <SceneAnimationStage visualType={currentScene.visualType} />
+                {isNewStoryVisualType(currentScene.visualType) ? (
+                  <div className="relative flex min-h-[11rem] w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-gradient-to-br from-stone-900 via-slate-900 to-stone-800 py-3">
+                    <NewStorySceneVisuals
+                      scene={currentScene}
+                      audioEngine={getAudioEngine()}
+                      voiceEnabled={voiceEnabled}
+                    />
+                  </div>
+                ) : (
+                  <SceneAnimationStage visualType={currentScene.visualType} />
+                )}
                 <p className="mt-2.5 text-center text-xs font-medium text-stone-200">
                   {currentScene.caption}
                 </p>
@@ -662,10 +853,29 @@ export function GugakStoryGallery({
                   className="h-16 w-16 shrink-0 object-contain drop-shadow-md animate-bounce"
                 />
                 <div className="min-w-0 flex-1">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-stone-950">
-                    <Sparkles className="h-3 w-3" />
-                    {activeStory.docentName} 도슨트
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-stone-950">
+                      <Sparkles className="h-3 w-3" />
+                      {activeStory.docentName} 도슨트
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        !voiceEnabled
+                          ? 'bg-stone-700/80 text-stone-300'
+                          : isSpeaking
+                            ? 'bg-emerald-500/30 text-emerald-200 animate-pulse'
+                            : 'bg-white/10 text-stone-300'
+                      }`}
+                    >
+                      {!voiceEnabled
+                        ? '음소거 (자막 학습)'
+                        : isSpeaking
+                          ? '음성 내레이션 재생 중'
+                          : speechSupported
+                            ? '음성 자막 동기화'
+                            : '자막 모드'}
+                    </span>
+                  </div>
                   <p className="mt-1.5 text-xs leading-relaxed font-semibold text-amber-50 sm:text-sm">
                     “{currentScene.docentLine}”
                   </p>
@@ -696,6 +906,9 @@ export function GugakStoryGallery({
                     type="button"
                     disabled={sceneIndex === 0}
                     onClick={() => {
+                      stopSpeech();
+                      lastSpokenKeyRef.current = null;
+                      speechDoneKeyRef.current = null;
                       setHasCompletedModal(false);
                       setSceneIndex((prev) => Math.max(0, prev - 1));
                     }}
@@ -709,6 +922,9 @@ export function GugakStoryGallery({
                     type="button"
                     onClick={() => {
                       if (hasCompletedModal) {
+                        stopSpeech();
+                        lastSpokenKeyRef.current = null;
+                        speechDoneKeyRef.current = null;
                         setSceneIndex(0);
                         setHasCompletedModal(false);
                         setIsPlaying(true);
