@@ -12,23 +12,15 @@ import {
   getDansoFrequencyHz,
   getDansoWesternLabel,
 } from '../../constants/dansoNotes';
-import {
-  getHandSizeScale,
-  type HandSizeOption,
-} from '../../constants/handSize';
+import { type HandSizeOption } from '../../constants/handSize';
 import { useMultiTouchHoles } from '../../hooks/useMultiTouchHoles';
 import { useStabilizedHoleCombination } from '../../hooks/useStabilizedHoleCombination';
+import { useVirtualDansoConfig } from '../../hooks/useVirtualDansoConfig';
 import type { HoleStates } from '../../types/danso';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
-import { loadUserProgress } from '../../utils/userProgressStorage';
-import {
-  loadVirtualDansoSettings,
-  saveVirtualDansoSettings,
-  type VirtualDansoConfig,
-} from '../../utils/virtualDansoSettings';
 import { DansoTube, type DansoHolePosition } from '../common/DansoTube';
 import { FullscreenButton } from '../common/FullscreenButton';
-import { HandSizeSelector } from '../common/HandSizeSelector';
+import { HandSizeToggle } from '../common/HandSizeToggle';
 import { ScaledDansoStage } from '../common/ScaledDansoStage';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
@@ -61,26 +53,14 @@ export function VirtualInstrumentTab({
   handSize,
   onHandSizeChange,
 }: VirtualInstrumentTabProps) {
-  const initialHandSize = handSize ?? loadUserProgress().handSize;
-  const [dansoSettings, setDansoSettings] = useState<VirtualDansoConfig>(() =>
-    loadVirtualDansoSettings(studentId, initialHandSize),
-  );
-  const activeHandSize = handSize ?? dansoSettings.handSizeOption;
-  const handSizeScale = getHandSizeScale(activeHandSize);
-
-  const handleSelectHandSize = useCallback(
-    (next: HandSizeOption) => {
-      const updated: VirtualDansoConfig = {
-        ...dansoSettings,
-        handSizeOption: next,
-        holeSpacingScale: getHandSizeScale(next),
-      };
-      setDansoSettings(updated);
-      saveVirtualDansoSettings(studentId, updated);
-      onHandSizeChange?.(next);
-    },
-    [dansoSettings, onHandSizeChange, studentId],
-  );
+  const { config: dansoSettings, selectHandSize: handleSelectHandSize } =
+    useVirtualDansoConfig({
+      studentId,
+      handSize,
+      onHandSizeChange,
+    });
+  const activeHandSize = dansoSettings.handSizeOption;
+  const handSizeScale = dansoSettings.holeSpacingScale;
 
   const [inputMode, setInputMode] = useState<VirtualInputMode>('air-danso');
   const [isBlowing, setIsBlowing] = useState(false);
@@ -372,7 +352,7 @@ export function VirtualInstrumentTab({
         <div className="mt-5 grid flex-grow grid-cols-1 items-stretch gap-6 lg:grid-cols-[3fr_2fr]">
           <div className="flex flex-col gap-3">
             {/* 손 크기별 지공 간격 맞춤 설정 (작은 손 0.7x / 기본 1.0x / 큰 손 1.15x) */}
-            <HandSizeSelector
+            <HandSizeToggle
               value={activeHandSize}
               onChange={handleSelectHandSize}
             />

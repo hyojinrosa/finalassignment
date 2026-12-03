@@ -26,16 +26,14 @@ import {
   DANSO_SAMPLE_SCORES,
   type DansoScore,
 } from '../../constants/dansoScores';
-import {
-  getHandSizeScale,
-  type HandSizeOption,
-} from '../../constants/handSize';
+import { type HandSizeOption } from '../../constants/handSize';
 import {
   useCellSequencePlayback,
   type ActiveSubHighlight,
 } from '../../hooks/useCellSequencePlayback';
 import { useCustomScores } from '../../hooks/useCustomScores';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
+import { useVirtualDansoConfig } from '../../hooks/useVirtualDansoConfig';
 import { useVisualPlaybackSequence } from '../../hooks/useVisualPlaybackSequence';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
 import type {
@@ -47,11 +45,6 @@ import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
 import type { PlaybackOrderMode } from '../../utils/playbackSequence';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { loadUserProgress } from '../../utils/userProgressStorage';
-import {
-  loadVirtualDansoSettings,
-  saveVirtualDansoSettings,
-  type VirtualDansoConfig,
-} from '../../utils/virtualDansoSettings';
 import { FullscreenButton } from '../common/FullscreenButton';
 import { VisualVirtualDanso } from '../practice/VisualVirtualDanso';
 import { CustomScoreLibrary } from '../score/CustomScoreLibrary';
@@ -77,8 +70,8 @@ type SongPracticeMode = 'auto' | 'step';
 /**
  * [정간보 선율 연습] 전용 메뉴 컴포넌트.
  * - 아리랑, 새야새야, 도라지타령, 너영나영 정간보를 화면 중앙에 크게 렌더링
- * - 자동 스크롤(메트로놈) 모드 & 진도 대기(Step-by-step: 마이크 피치 / 통합 가상 단소) 모드 지원
- * - 우측에 손 크기 맞춤·허공 운지·호흡 게이트가 통합된 VisualVirtualDanso 렌더링
+ * - 자동 스크롤(메트로놈) 모드 & 진도 대기(Step-by-step: 마이크 피치 / 웹캠 가상 단소) 모드 지원
+ * - 우측에 손 크기 맞춤·MediaPipe Hands 허공 운지가 통합된 VisualVirtualDanso 렌더링
  */
 export function SongPracticeTab({
   audioPitch,
@@ -111,29 +104,12 @@ export function SongPracticeTab({
     [onPlaybackOrderModeChange],
   );
 
-  const initialHandSize = handSize ?? loadUserProgress().handSize;
-  const [dansoConfig, setDansoConfig] = useState<VirtualDansoConfig>(() =>
-    loadVirtualDansoSettings(studentId, initialHandSize),
-  );
-  const effectiveConfig: VirtualDansoConfig =
-    handSize && handSize !== dansoConfig.handSizeOption
-      ? {
-          ...dansoConfig,
-          handSizeOption: handSize,
-          holeSpacingScale: getHandSizeScale(handSize),
-        }
-      : dansoConfig;
-
-  const handleDansoConfigChange = useCallback(
-    (next: VirtualDansoConfig) => {
-      setDansoConfig(next);
-      saveVirtualDansoSettings(studentId, next);
-      if (next.handSizeOption !== handSize) {
-        onHandSizeChange?.(next.handSizeOption);
-      }
-    },
-    [studentId, handSize, onHandSizeChange],
-  );
+  const { config: effectiveConfig, updateConfig: handleDansoConfigChange } =
+    useVirtualDansoConfig({
+      studentId,
+      handSize,
+      onHandSizeChange,
+    });
   const [libraryTab, setLibraryTab] = useState<SongLibraryTab>('presets');
   const { customScores, setCustomScores } = useCustomScores();
 
@@ -156,8 +132,7 @@ export function SongPracticeTab({
   const [bpm, setBpm] = useState(DANSO_SAMPLE_SCORES[0].bpm);
   const [metronomeSoundOn, setMetronomeSoundOn] = useState(true);
 
-  // 보조 가상 단소 확대 비율 · 청성 상태 · 실시간 웹캠 연주 음
-  const [dansoScale, setDansoScale] = useState(1.0);
+  // 실시간 웹캠 연주 음 & 청성 상태
   const [liveWebcamNote, setLiveWebcamNote] =
     useState<DansoScoreYulmyeong | null>(null);
   const [stepFeedback, setStepFeedback] = useState<string>(
@@ -962,8 +937,6 @@ export function SongPracticeTab({
               onConfigChange={handleDansoConfigChange}
               yeokchwi={miniYeokchwi}
               onYeokchwiChange={setMiniYeokchwi}
-              dansoScale={dansoScale}
-              onDansoScaleChange={setDansoScale}
               onNoteSounded={handleVirtualNoteSounded}
               onLiveNoteChange={setLiveWebcamNote}
             />

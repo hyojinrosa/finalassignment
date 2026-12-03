@@ -120,6 +120,27 @@ const FOLK_MELODIES: Record<FolkSongId, { totalSteps: number; notes: MelodyNote[
       { step: 28, durSteps: 4, freq: 415.3, vel: 0.94 },
     ],
   },
+
+  // 천안삼거리 (굿거리: 12스텝 × 4마디 = 48스텝)
+  'cheonan-samgeori': {
+    totalSteps: 48,
+    notes: [
+      { step: 0, durSteps: 3, freq: 622.25, vel: 0.9 },
+      { step: 3, durSteps: 3, freq: 698.46, vel: 0.88 },
+      { step: 6, durSteps: 3, freq: 830.61, vel: 0.92 },
+      { step: 9, durSteps: 3, freq: 698.46, vel: 0.85 },
+      { step: 12, durSteps: 3, freq: 622.25, vel: 0.88 },
+      { step: 15, durSteps: 3, freq: 554.37, vel: 0.86 },
+      { step: 18, durSteps: 6, freq: 466.16, vel: 0.9 },
+      { step: 24, durSteps: 3, freq: 830.61, vel: 0.92 },
+      { step: 27, durSteps: 3, freq: 698.46, vel: 0.88 },
+      { step: 30, durSteps: 3, freq: 622.25, vel: 0.86 },
+      { step: 33, durSteps: 3, freq: 554.37, vel: 0.85 },
+      { step: 36, durSteps: 3, freq: 466.16, vel: 0.88 },
+      { step: 39, durSteps: 3, freq: 554.37, vel: 0.86 },
+      { step: 42, durSteps: 6, freq: 415.3, vel: 0.92 },
+    ],
+  },
 };
 
 /** AudioBuffer를 16-bit PCM WAV Blob URL로 인코딩합니다. */
@@ -350,6 +371,21 @@ export class FolkTransportEngine {
     );
 
     transport.start();
+  }
+
+  pauseSession(): void {
+    const transport = Tone.getTransport();
+    if (transport.state === 'started') {
+      transport.pause();
+    }
+  }
+
+  async resumeSession(): Promise<void> {
+    await Tone.start();
+    const transport = Tone.getTransport();
+    if (transport.state !== 'started') {
+      transport.start();
+    }
   }
 
   stopSession(): void {

@@ -25,9 +25,11 @@ import {
   dansoScoreToEditorGrid,
   encodeScoreShareCode,
   isYulmyeongToken,
+  normalizeEditorCellDivisions,
   parseEditorGridToDansoScore,
   resizeEditorGrid,
   saveCustomScore,
+  type CellDivisionCount,
   type EditorGridCell,
 } from '../../utils/customScoresStorage';
 import { MetronomeAudio } from '../../utils/metronome';
@@ -59,7 +61,7 @@ interface CustomScoreBuilderProps {
  * 초등학생을 위한 직관적 스탬프 방식의 '나만의 악보 만들기(Visual Score Editor)'.
  * - 기본 4행 × 8열 정간보 격자 (행·열 동적 추가/삭제)
  * - 노트 팔레트(중·임·무·황·태 / 청중~청태 / 쉼표 △ / 붙임표 — / 지우개)
- * - 한 정간 반으로 나누기(8분음표 위/아래 2개 입력) 토글
+ * - 한 정간 1칸 / 2등분(이분박) / 3등분(삼분박: 세마치·굿거리 등) 분할 지원
  * - 실시간 표준 DansoScore JSON 파싱, 미리 들어보기(Tone.js + 장단 배경 비트), 저장 및 공유 코드 생성
  */
 export function CustomScoreBuilder({
@@ -91,7 +93,11 @@ export function CustomScoreBuilder({
 
   // 편집용 도구 상태
   const [selectedTool, setSelectedTool] = useState<PaletteTool>('중');
-  const [splitModeOn, setSplitModeOn] = useState(false);
+  const [defaultDivisions, setDefaultDivisions] =
+    useState<CellDivisionCount>(1);
+  const [selectedCellIndex, setSelectedCellIndex] = useState<number | null>(
+    null,
+  );
 
   // 미리듣기 & 장단 배경 비트
   const [isPlaying, setIsPlaying] = useState(false);
@@ -221,7 +227,8 @@ export function CustomScoreBuilder({
   }, []);
 
   const handleStampCell = useCallback(
-    (cellIndex: number, slot: 'top' | 'bottom' = 'top') => {
+    (cellIndex: number, slotIndex = 0) => {
+      setSelectedCellIndex(cellIndex);
       setGrid((prev) =>
         prev.map((cell, idx) => {
           if (idx !== cellIndex) return cell;
@@ -229,19 +236,22 @@ export function CustomScoreBuilder({
           const nextValue: JeongganToken | null =
             selectedTool === 'ERASER' ? null : selectedTool;
 
-          // 분할 토글이 켜져 있거나 이미 반으로 나뉜 칸인 경우
-          if (cell.split || splitModeOn) {
-            return {
-              split: true,
-              top: slot === 'top' ? nextValue : cell.top,
-              bottom: slot === 'bottom' ? nextValue : cell.bottom,
-            };
-          }
+          // 1칸 셀을 분할 모드가 켜진 상태로 클릭하면 지정된 등분 수(2 또는 3)로 확장해 입력
+          const targetCell =
+            cell.divisions === 1 && defaultDivisions > 1
+              ? normalizeEditorCellDivisions(cell, defaultDivisions)
+              : cell;
+
+          const safeSlot = Math.max(
+            0,
+            Math.min(targetCell.divisions - 1, slotIndex),
+          );
+          const nextNotes = [...targetCell.notes];
+          nextNotes[safeSlot] = nextValue;
 
           return {
-            split: false,
-            top: nextValue,
-            bottom: null,
+            divisions: targetCell.divisions,
+            notes: nextNotes,
           };
         }),
       );
@@ -254,17 +264,31 @@ export function CustomScoreBuilder({
         });
       }
     },
-    [selectedTool, splitModeOn],
+    [defaultDivisions, selectedTool],
   );
 
-  const handleToggleCellSplit = useCallback((cellIndex: number) => {
+  const handleSetCellDivisions = useCallback(
+    (cellIndex: number, nextDivisions: CellDivisionCount) => {
+      setSelectedCellIndex(cellIndex);
+      setGrid((prev) =>
+        prev.map((cell, idx) =>
+          idx === cellIndex
+            ? normalizeEditorCellDivisions(cell, nextDivisions)
+            : cell,
+        ),
+      );
+    },
+    [],
+  );
+
+  const handleCycleCellDivisions = useCallback((cellIndex: number) => {
+    setSelectedCellIndex(cellIndex);
     setGrid((prev) =>
       prev.map((cell, idx) => {
         if (idx !== cellIndex) return cell;
-        if (cell.split) {
-          return { split: false, top: cell.top ?? cell.bottom, bottom: null };
-        }
-        return { split: true, top: cell.top, bottom: null };
+        const nextDiv: CellDivisionCount =
+          cell.divisions === 1 ? 2 : cell.divisions === 2 ? 3 : 1;
+        return normalizeEditorCellDivisions(cell, nextDiv);
       }),
     );
   }, []);
@@ -316,37 +340,60 @@ export function CustomScoreBuilder({
   const renderSlotToken = (
     token: JeongganToken | null,
     isActive: boolean,
-    isSplit: boolean,
+    divisions: CellDivisionCount,
   ) => {
     if (!token) {
       return (
-        <span className="text-[10px] font-medium text-stone-300">
-          {isSplit ? '빈 반칸' : '터치'}
+        <span
+          className={`font-medium text-stone-300 ${
+            divisions === 3
+              ? 'text-[9px]'
+              : divisions === 2
+                ? 'text-[10px]'
+                : 'text-[10px]'
+          }`}
+        >
+          {divisions === 1 ? '터치' : divisions === 2 ? '빈 반칸' : '빈 칸'}
         </span>
       );
     }
     if (token === '△') {
       return (
-        <span className="text-sm font-black text-rose-500 leading-none">
+        <span
+          className={`font-black text-rose-500 leading-none ${
+            divisions === 3 ? 'text-xs' : 'text-sm'
+          }`}
+        >
           △
         </span>
       );
     }
     if (token === '-') {
       return (
-        <span className="text-sm font-black text-stone-500 leading-none">
+        <span
+          className={`font-black text-stone-500 leading-none ${
+            divisions === 3 ? 'text-xs' : 'text-sm'
+          }`}
+        >
           —
         </span>
       );
     }
 
     const meta = getScoreNoteMeta(token);
+    const sizeCls =
+      divisions === 3
+        ? 'text-[9px]'
+        : divisions === 2
+          ? 'text-[10px]'
+          : 'text-xs';
+
     return (
       <span className="inline-flex items-center gap-0.5 leading-none">
         <span
-          className={`font-serif font-bold ${
-            isSplit ? 'text-[10px]' : 'text-xs'
-          } ${isActive ? 'text-emerald-950' : 'text-stone-700'}`}
+          className={`font-serif font-bold ${sizeCls} ${
+            isActive ? 'text-emerald-950' : 'text-stone-700'
+          }`}
         >
           {meta.isCheongseong && (
             <span className="text-sky-600 font-black">氵</span>
@@ -354,11 +401,9 @@ export function CustomScoreBuilder({
           {meta.hanja}
         </span>
         <span
-          className={`font-extrabold ${
-            isSplit ? 'text-[10px]' : 'text-xs'
-          } ${
+          className={`font-extrabold ${sizeCls} ${
             meta.isCheongseong
-              ? 'rounded bg-sky-100 px-1 text-sky-800'
+              ? `rounded bg-sky-100 ${divisions === 3 ? 'px-0.5' : 'px-1'} text-sky-800`
               : 'text-amber-800'
           }`}
         >
@@ -571,27 +616,38 @@ export function CustomScoreBuilder({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-pressed={splitModeOn}
-            onClick={() => setSplitModeOn((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-bold transition-colors ${
-              splitModeOn
-                ? 'border-violet-500 bg-violet-600 text-white shadow-2xs'
-                : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
-            }`}
-          >
-            <Scissors className="h-3.5 w-3.5" />
-            {splitModeOn
-              ? '칸 분할 입력 ON (8분음표 2칸)'
-              : '칸 반으로 나누기 (8분음표)'}
-          </button>
+          <div className="inline-flex items-center rounded-xl border border-stone-200 bg-stone-50 p-0.5">
+            <span className="inline-flex items-center gap-1 px-2 text-[11px] font-bold text-stone-600">
+              <Scissors className="h-3 w-3 text-violet-600" />
+              입력 분할:
+            </span>
+            {([
+              { count: 1 as CellDivisionCount, label: '1칸 (기본)' },
+              { count: 2 as CellDivisionCount, label: '2칸 나누기' },
+              { count: 3 as CellDivisionCount, label: '3칸 나누기 (삼분박)' },
+            ]).map((opt) => (
+              <button
+                key={opt.count}
+                type="button"
+                aria-pressed={defaultDivisions === opt.count}
+                onClick={() => setDefaultDivisions(opt.count)}
+                className={`rounded-lg px-2.5 py-1 font-bold transition-colors ${
+                  defaultDivisions === opt.count
+                    ? 'bg-violet-600 text-white shadow-2xs'
+                    : 'text-stone-600 hover:bg-stone-200/70'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
           <button
             type="button"
             onClick={() => {
               stopPreview();
               setGrid(createEmptyEditorGrid(rows, cols));
+              setSelectedCellIndex(null);
               setSaveNotice(null);
             }}
             className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-2.5 py-1.5 font-semibold text-stone-600 hover:bg-stone-100"
@@ -602,16 +658,52 @@ export function CustomScoreBuilder({
         </div>
       </div>
 
-      {/* 3. 시각적 정간보 에디터 격자 (좌->우, 위->아래, 태블릿/크롬북 가로 스크롤 안전) */}
+      {/* 3. 시각적 정간보 에디터 격자 (좌->우, 위->아래, 1/2/3등분 균등 분할 지원) */}
       <div className="rounded-2xl border-2 border-amber-800/30 bg-hanji p-3">
-        <div className="mb-2 flex items-center justify-between text-[11px] font-semibold text-amber-900">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-amber-900">
           <span>
             → 아래 팔레트에서 율명을 고른 뒤 칸을 클릭해 도장처럼 찍어 보세요! (총 {rows * cols}정간)
           </span>
           <span className="text-[10px] text-stone-500">
-            칸 우측 상단 1/2 버튼으로 개별 분할 전환
+            칸 우측 상단 버튼(1 / ½×2 / ⅓×3) 또는 선택 툴바로 분할 변경
           </span>
         </div>
+
+        {/* 선택된 정간 전용 분할 툴바 */}
+        {selectedCellIndex !== null && grid[selectedCellIndex] && (
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/90 px-3 py-2 text-xs">
+            <span className="font-bold text-violet-950">
+              #{selectedCellIndex + 1}번 정간 분할 설정 (현재{' '}
+              {grid[selectedCellIndex].divisions}칸)
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                { count: 1 as CellDivisionCount, label: '1칸' },
+                { count: 2 as CellDivisionCount, label: '2칸 나누기' },
+                { count: 3 as CellDivisionCount, label: '3칸 나누기 (삼분박)' },
+              ]).map((opt) => {
+                const isSelectedDiv =
+                  grid[selectedCellIndex].divisions === opt.count;
+                return (
+                  <button
+                    key={opt.count}
+                    type="button"
+                    onClick={() =>
+                      handleSetCellDivisions(selectedCellIndex, opt.count)
+                    }
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      isSelectedDiv
+                        ? 'bg-violet-600 text-white shadow-2xs'
+                        : 'border border-violet-200 bg-white text-violet-800 hover:bg-violet-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="overflow-x-auto pb-1">
           <div
@@ -623,74 +715,93 @@ export function CustomScoreBuilder({
             {grid.map((cell, idx) => {
               const isCellPlaying = playingHighlight?.cellIndex === idx;
               const isMeasureStart = idx % parsedScore.beatsPerMeasure === 0;
-              const isTopActive =
-                isCellPlaying &&
-                playingHighlight.startToken === 0;
-              const isBottomActive =
-                isCellPlaying &&
-                playingHighlight.endToken >= 1;
+              const isSelectedCell = selectedCellIndex === idx;
+              const divisionsBadge =
+                cell.divisions === 3
+                  ? '⅓×3'
+                  : cell.divisions === 2
+                    ? '½×2'
+                    : '1';
+              const gridRowsCls =
+                cell.divisions === 3
+                  ? 'grid-rows-3'
+                  : cell.divisions === 2
+                    ? 'grid-rows-2'
+                    : 'grid-rows-1';
 
               return (
                 <div
                   key={`editor-cell-${idx}`}
-                  className={`relative flex min-h-[76px] flex-col overflow-hidden rounded-lg border transition-all ${
+                  className={`relative flex min-h-[102px] flex-col overflow-hidden rounded-lg border transition-all ${
                     isCellPlaying
                       ? 'z-10 scale-[1.03] border-emerald-600 bg-emerald-50 ring-2 ring-emerald-500/45'
-                      : isMeasureStart
-                        ? 'border-amber-700/45 bg-white/95'
-                        : 'border-amber-800/25 bg-white/90'
+                      : isSelectedCell
+                        ? 'border-violet-500 bg-white ring-2 ring-violet-300/70'
+                        : isMeasureStart
+                          ? 'border-amber-700/45 bg-white/95'
+                          : 'border-amber-800/25 bg-white/90'
                   }`}
                 >
-                  {/* 상단 칸 번호 + 개별 분할 토글 */}
+                  {/* 상단 칸 번호 + 1/2/3 분할 전환 버튼 */}
                   <div className="flex items-center justify-between border-b border-amber-800/10 bg-amber-50/50 px-1.5 py-0.5 text-[9px] text-stone-400">
                     <span className="font-mono font-semibold">{idx + 1}</span>
                     <button
                       type="button"
-                      title={cell.split ? '한 칸으로 합치기' : '반으로 나누기 (8분음표)'}
+                      title="클릭하여 1칸 ↔ 2등분 ↔ 3등분(삼분박) 전환"
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleToggleCellSplit(idx);
+                        handleCycleCellDivisions(idx);
                       }}
                       className={`rounded px-1 font-bold transition-colors ${
-                        cell.split
-                          ? 'bg-violet-100 text-violet-700'
-                          : 'text-stone-400 hover:bg-stone-200 hover:text-stone-700'
+                        cell.divisions === 3
+                          ? 'bg-sky-100 text-sky-800'
+                          : cell.divisions === 2
+                            ? 'bg-violet-100 text-violet-700'
+                            : 'text-stone-400 hover:bg-stone-200 hover:text-stone-700'
                       }`}
                     >
-                      {cell.split ? '½×2' : '1'}
+                      {divisionsBadge}
                     </button>
                   </div>
 
-                  {cell.split ? (
-                    <div className="flex flex-1 flex-col divide-y divide-dashed divide-amber-800/20">
-                      <button
-                        type="button"
-                        onClick={() => handleStampCell(idx, 'top')}
-                        className={`flex flex-1 items-center justify-center p-0.5 transition-colors hover:bg-amber-100/60 ${
-                          isTopActive ? 'bg-emerald-400/25' : ''
-                        }`}
-                      >
-                        {renderSlotToken(cell.top, isTopActive, true)}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleStampCell(idx, 'bottom')}
-                        className={`flex flex-1 items-center justify-center p-0.5 transition-colors hover:bg-amber-100/60 ${
-                          isBottomActive ? 'bg-emerald-400/25' : ''
-                        }`}
-                      >
-                        {renderSlotToken(cell.bottom, isBottomActive, true)}
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleStampCell(idx, 'top')}
-                      className="flex flex-1 items-center justify-center p-1 transition-colors hover:bg-amber-100/60"
-                    >
-                      {renderSlotToken(cell.top, isCellPlaying, false)}
-                    </button>
-                  )}
+                  <div
+                    className={`grid flex-1 ${gridRowsCls} divide-y divide-dashed divide-amber-800/20`}
+                  >
+                    {Array.from({ length: cell.divisions }, (_, slotIdx) => {
+                      const isSlotActive =
+                        isCellPlaying &&
+                        slotIdx >= playingHighlight.startToken &&
+                        slotIdx <= playingHighlight.endToken;
+                      const slotLabel =
+                        cell.divisions === 3
+                          ? ['상', '중', '하'][slotIdx]
+                          : cell.divisions === 2
+                            ? ['상', '하'][slotIdx]
+                            : '전체';
+
+                      return (
+                        <button
+                          key={`cell-${idx}-slot-${slotIdx}`}
+                          type="button"
+                          aria-label={`${idx + 1}번 정간 ${slotLabel} 칸`}
+                          onClick={() => handleStampCell(idx, slotIdx)}
+                          className={`flex h-full w-full items-center justify-center transition-colors hover:bg-amber-100/60 ${
+                            cell.divisions === 3
+                              ? 'px-0.5 py-[1px]'
+                              : cell.divisions === 2
+                                ? 'p-0.5'
+                                : 'p-1'
+                          } ${isSlotActive ? 'bg-emerald-400/25' : ''}`}
+                        >
+                          {renderSlotToken(
+                            cell.notes[slotIdx] ?? null,
+                            isSlotActive,
+                            cell.divisions,
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               );
             })}

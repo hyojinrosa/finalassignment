@@ -19,10 +19,13 @@ export const CUSTOM_JANGDAN_PRESETS = [
   { id: '기본 8정간 (8박)', label: '기본 8정간 (8박)', beatsPerMeasure: 8 },
 ] as const;
 
+export type CellDivisionCount = 1 | 2 | 3;
+
 export interface EditorGridCell {
-  split: boolean;
-  top: JeongganToken | null;
-  bottom: JeongganToken | null;
+  /** 1: 기본(1칸), 2: 2등분(이분박), 3: 3등분(삼분박) */
+  divisions: CellDivisionCount;
+  /** 각 하위 분할 칸의 율명/기호 배열 (최대 3개) */
+  notes: Array<JeongganToken | null>;
 }
 
 const VALID_TOKENS = new Set<string>([
@@ -60,10 +63,27 @@ export function getBeatsForJangdan(jangdan: string): number {
 
 export function createEmptyEditorGrid(rows = 4, cols = 8): EditorGridCell[] {
   return Array.from({ length: rows * cols }, () => ({
-    split: false,
-    top: null,
-    bottom: null,
+    divisions: 1,
+    notes: [null],
   }));
+}
+
+export function normalizeEditorCellDivisions(
+  cell: EditorGridCell,
+  nextDivisions: CellDivisionCount,
+): EditorGridCell {
+  const nextNotes = Array.from(
+    { length: nextDivisions },
+    (_, idx) => cell.notes[idx] ?? null,
+  );
+  if (nextDivisions === 1 && nextNotes[0] === null) {
+    const firstNonNull = cell.notes.find((tok) => tok !== null) ?? null;
+    nextNotes[0] = firstNonNull;
+  }
+  return {
+    divisions: nextDivisions,
+    notes: nextNotes,
+  };
 }
 
 export function resizeEditorGrid(
@@ -81,7 +101,10 @@ export function resizeEditorGrid(
     for (let c = 0; c < copyCols; c += 1) {
       const src = currentGrid[r * oldCols + c];
       if (src) {
-        next[r * newCols + c] = { ...src };
+        next[r * newCols + c] = {
+          divisions: src.divisions,
+          notes: [...src.notes],
+        };
       }
     }
   }
@@ -89,7 +112,7 @@ export function resizeEditorGrid(
 }
 
 /**
- * 시각적 에디터 그리드를 기존 ScoreViewer/JeongganboViewer/ModelPerformancePlayer가
+ * 시각적 에디터 그리드를 기존 JeongganboViewer/ModelPerformancePlayer가
  * 바로 읽을 수 있는 표준 DansoScore JSON 포맷으로 변환합니다.
  */
 export function parseEditorGridToDansoScore(params: {
@@ -105,55 +128,30 @@ export function parseEditorGridToDansoScore(params: {
   const cleanTitle = title.trim() || '나만의 단소 악보';
 
   const cells: JeongganCell[] = grid.map((cell, idx) => {
-    if (cell.split) {
-      const topTok: JeongganToken = cell.top ?? '△';
-      const bottomTok: JeongganToken = cell.bottom ?? '△';
-      const tokens: JeongganToken[] = [topTok, bottomTok];
-      const firstNote = isYulmyeongToken(topTok)
-        ? topTok
-        : isYulmyeongToken(bottomTok)
-          ? bottomTok
-          : null;
-      const notes: CellNoteInput[] = tokens.map((tok, subIdx) => ({
-        pitch: isYulmyeongToken(tok) ? tok : null,
-        durationUnits: 0.5,
-        tie: tok === '-',
-        subIndex: subIdx,
-        simultaneous: false,
-        isRest: tok === '△',
-      }));
-
-      return {
-        id: `custom-cell-${idx}`,
-        note: firstNote,
-        tokens,
-        notes,
-        simultaneous: false,
-        kind: firstNote ? 'note' : topTok === '-' ? 'hold' : 'rest',
-        duration: 1,
-      };
-    }
-
-    const tok: JeongganToken = cell.top ?? '△';
-    const note = isYulmyeongToken(tok) ? tok : null;
-    const notes: CellNoteInput[] = [
-      {
-        pitch: note,
-        durationUnits: 1,
-        tie: tok === '-',
-        subIndex: 0,
-        simultaneous: false,
-        isRest: tok === '△',
-      },
-    ];
+    const divisions: CellDivisionCount =
+      cell.divisions === 3 ? 3 : cell.divisions === 2 ? 2 : 1;
+    const tokens: JeongganToken[] = Array.from(
+      { length: divisions },
+      (_, subIdx) => cell.notes[subIdx] ?? '△',
+    );
+    const firstNote = tokens.find((tok) => isYulmyeongToken(tok)) ?? null;
+    const slotDurationUnits = 1 / divisions;
+    const notes: CellNoteInput[] = tokens.map((tok, subIdx) => ({
+      pitch: isYulmyeongToken(tok) ? tok : null,
+      durationUnits: slotDurationUnits,
+      tie: tok === '-',
+      subIndex: subIdx,
+      simultaneous: false,
+      isRest: tok === '△',
+    }));
 
     return {
       id: `custom-cell-${idx}`,
-      note,
-      tokens: [tok],
+      note: firstNote,
+      tokens,
       notes,
       simultaneous: false,
-      kind: note ? 'note' : tok === '-' ? 'hold' : 'rest',
+      kind: firstNote ? 'note' : tokens[0] === '-' ? 'hold' : 'rest',
       duration: 1,
     };
   });
@@ -193,18 +191,25 @@ export function dansoScoreToEditorGrid(score: DansoScore): {
   for (let i = 0; i < Math.min(total, score.cells.length); i += 1) {
     const cell = score.cells[i];
     const tokens = getCellTokens(cell);
-    if (tokens.length >= 2) {
+    if (tokens.length >= 3) {
       grid[i] = {
-        split: true,
-        top: tokens[0] ?? null,
-        bottom: tokens[1] ?? null,
+        divisions: 3,
+        notes: [tokens[0] ?? null, tokens[1] ?? null, tokens[2] ?? null],
+      };
+    } else if (tokens.length === 2) {
+      grid[i] = {
+        divisions: 2,
+        notes: [tokens[0] ?? null, tokens[1] ?? null],
       };
     } else {
       const tok = tokens[0] ?? null;
       grid[i] = {
-        split: false,
-        top: tok === '△' && cell.note === null && cell.kind === 'rest' ? null : tok,
-        bottom: null,
+        divisions: 1,
+        notes: [
+          tok === '△' && cell.note === null && cell.kind === 'rest'
+            ? null
+            : tok,
+        ],
       };
     }
   }
@@ -278,7 +283,7 @@ interface CompactSharePayload {
   j: string;
   r: number;
   c: number;
-  cells: Array<[number, string | null, string | null]>;
+  cells: Array<Array<number | string | null>>;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -311,7 +316,7 @@ export function encodeScoreShareCode(score: DansoScore): string {
     j: score.jangdan,
     r: rows,
     c: cols,
-    cells: grid.map((cell) => [cell.split ? 1 : 0, cell.top, cell.bottom]),
+    cells: grid.map((cell) => [cell.divisions, ...cell.notes]),
   };
 
   const json = JSON.stringify(payload);
@@ -355,10 +360,21 @@ export function decodeScoreShareCode(rawCode: string): DansoScore {
   for (let i = 0; i < Math.min(grid.length, parsed.cells.length); i += 1) {
     const tuple = parsed.cells[i];
     if (!Array.isArray(tuple)) continue;
-    const split = tuple[0] === 1;
-    const top = isValidJeongganToken(tuple[1]) ? tuple[1] : null;
-    const bottom = isValidJeongganToken(tuple[2]) ? tuple[2] : null;
-    grid[i] = { split, top, bottom };
+
+    // 3칸 신포맷([3, n0, n1, n2]), 2칸 포맷([2, n0, n1] 또는 구포맷 [1, n0, n1]), 1칸 포맷([1, n0] 또는 구포맷 [0, n0, null]) 모두 호환
+    const rawDiv = tuple[0];
+    let divisions: CellDivisionCount = 1;
+    if (rawDiv === 3) {
+      divisions = 3;
+    } else if (rawDiv === 2 || (rawDiv === 1 && tuple.length >= 3)) {
+      divisions = 2;
+    }
+
+    const notes = Array.from({ length: divisions }, (_, slotIdx) => {
+      const candidate = tuple[slotIdx + 1];
+      return isValidJeongganToken(candidate) ? candidate : null;
+    });
+    grid[i] = { divisions, notes };
   }
 
   return parseEditorGridToDansoScore({

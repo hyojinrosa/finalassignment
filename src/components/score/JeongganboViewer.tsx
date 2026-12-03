@@ -45,14 +45,17 @@ interface JeongganboViewerProps {
 function renderTokenContent(
   token: JeongganToken,
   isTokenActive: boolean,
-  isCompact: boolean,
+  density: 'normal' | 'double' | 'triple',
 ) {
+  const isCompact = density !== 'normal';
+  const isTriple = density === 'triple';
+
   if (token === '-') {
     return (
       <span
         className={`font-black leading-none ${
           isTokenActive ? 'text-emerald-700' : 'text-stone-400'
-        } ${isCompact ? 'text-xs' : 'text-sm'}`}
+        } ${isTriple ? 'text-[11px]' : isCompact ? 'text-xs' : 'text-sm'}`}
       >
         —
       </span>
@@ -63,7 +66,7 @@ function renderTokenContent(
     return (
       <span
         className={`font-black leading-none text-rose-500 ${
-          isCompact ? 'text-xs' : 'text-sm'
+          isTriple ? 'text-[11px]' : isCompact ? 'text-xs' : 'text-sm'
         }`}
       >
         △
@@ -72,13 +75,24 @@ function renderTokenContent(
   }
 
   const meta = getScoreNoteMeta(token);
+  const textSize = isTriple
+    ? 'text-[10px]'
+    : isCompact
+      ? 'text-[11px]'
+      : 'text-sm';
+  const badgeSize = isTriple
+    ? 'text-[10px]'
+    : isCompact
+      ? 'text-[11px]'
+      : 'text-xs';
+
   return (
-    <span className="inline-flex items-center justify-center gap-1 leading-tight">
+    <span className="inline-flex items-center justify-center gap-0.5 leading-none">
       {/* 한자 표기: 청성은 왼쪽에 삼수변(氵) 명시 */}
       <span
-        className={`inline-flex items-baseline font-serif font-bold ${
-          isCompact ? 'text-[11px]' : 'text-sm'
-        } ${isTokenActive ? 'text-emerald-950' : 'text-stone-800'}`}
+        className={`inline-flex items-baseline font-serif font-bold ${textSize} ${
+          isTokenActive ? 'text-emerald-950' : 'text-stone-800'
+        }`}
       >
         {meta.isCheongseong && (
           <span
@@ -93,11 +107,9 @@ function renderTokenContent(
 
       {/* 한글 율명 표기 (청황, 청태, 청중 등) */}
       <span
-        className={`font-extrabold ${
-          isCompact ? 'text-[11px]' : 'text-xs'
-        } ${
+        className={`font-extrabold ${badgeSize} ${
           meta.isCheongseong
-            ? 'rounded bg-sky-100 px-1 text-sky-800'
+            ? `rounded bg-sky-100 ${isTriple ? 'px-0.5' : 'px-1'} text-sky-800`
             : isTokenActive
               ? 'text-emerald-800'
               : 'text-amber-800'
@@ -320,9 +332,9 @@ export function JeongganboViewer({
           )}
         </span>
 
-        {/* 칸 내부: 단일 / 위아래 분할(배열) / 붙임표(-) / 쉼표(△) */}
+        {/* 칸 내부: 단일 / 위아래 2~3분할(배열) / 붙임표(-) / 쉼표(△) */}
         <div
-          className={`relative z-10 mt-0.5 flex w-full flex-1 flex-col items-center justify-center ${
+          className={`relative z-10 mt-0.5 flex w-full flex-1 flex-col items-stretch justify-center ${
             isSubdivided ? 'divide-y divide-amber-800/15' : ''
           }`}
         >
@@ -332,6 +344,12 @@ export function JeongganboViewer({
             <span className="text-sm font-black text-rose-500">△</span>
           ) : (
             tokens.map((tok, tIdx) => {
+              const tokenDensity =
+                tokens.length >= 3
+                  ? 'triple'
+                  : tokens.length === 2
+                    ? 'double'
+                    : 'normal';
               const isTokenMatchedGlow = Boolean(
                 playingBaseId &&
                   tok !== '-' &&
@@ -361,13 +379,15 @@ export function JeongganboViewer({
                         onSelectNote(tok, idx);
                       }
                     }}
-                    className={`flex w-full items-center justify-center rounded px-1 py-0.5 transition-all ${
+                    className={`flex w-full flex-1 items-center justify-center rounded px-1 transition-all ${
+                      tokenDensity === 'triple' ? 'py-[1px]' : 'py-0.5'
+                    } ${
                       isTokenActive
                         ? 'bg-emerald-500/25 font-black ring-1 ring-emerald-600/60'
                         : 'hover:bg-amber-200/45'
                     }`}
                   >
-                    {renderTokenContent(tok, isTokenActive, true)}
+                    {renderTokenContent(tok, isTokenActive, tokenDensity)}
                   </button>
                 );
               }
@@ -376,15 +396,19 @@ export function JeongganboViewer({
                 <div
                   key={`${idx}-${tIdx}`}
                   data-sub-token={tok}
-                  className={`flex w-full items-center justify-center rounded transition-all ${
-                    isSubdivided ? 'py-0.5' : 'py-1'
+                  className={`flex w-full flex-1 items-center justify-center rounded transition-all ${
+                    tokenDensity === 'triple'
+                      ? 'py-[1px]'
+                      : isSubdivided
+                        ? 'py-0.5'
+                        : 'py-1'
                   } ${
                     isTokenActive
                       ? 'bg-emerald-500/20 ring-1 ring-emerald-500/50'
                       : ''
                   }`}
                 >
-                  {renderTokenContent(tok, isTokenActive, isSubdivided)}
+                  {renderTokenContent(tok, isTokenActive, tokenDensity)}
                 </div>
               );
             })

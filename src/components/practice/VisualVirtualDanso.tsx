@@ -28,19 +28,14 @@ interface VisualVirtualDansoProps {
   onConfigChange: (next: VirtualDansoConfig) => void;
   yeokchwi: boolean;
   onYeokchwiChange: (val: boolean) => void;
-  dansoScale?: number;
-  onDansoScaleChange?: (scale: number) => void;
-  guideHoles?: HoleStates;
   /** 웹캠 손 운지 조합으로 유효 발음(NoteOn) 전환 시 호출 */
   onNoteSounded?: (noteId: DansoYulmyeong, isYeokchwi: boolean) => void;
   /** 실시간 발성 중인 율명 상태 전달 (정간보 악보 하이라이트 연동용) */
   onLiveNoteChange?: (note: DansoScoreYulmyeong | null) => void;
-  /** 외부 버튼(예: ScoreViewer 캘리브레이션)에서 캘리브레이션 패널 열기 트리거 */
-  externalCalibrateSignal?: number;
 }
 
 /**
- * 선율 연습(SongPracticeTab / ScoreViewer) 전용 웹캠 가상 단소(MediaPipe Hands) 컴포넌트.
+ * 선율 연습(SongPracticeTab) 전용 웹캠 가상 단소(MediaPipe Hands) 컴포넌트.
  * - 터치/버튼 연주 및 다중 터치 중복 발성 문제를 제거하고 웹캠 기반 손 운지 트래킹만 사용
  * - 기존 지공 조합 -> 율명/음정 매핑(DANSO_NOTES) 100% 보존
  * - 40ms Debounce + 최근 3프레임 Modal 필터 + activeNoteRef 상태 게이팅으로 운지 전환 시에만 1회 발성(NoteOn/NoteOff)
@@ -53,7 +48,6 @@ export function VisualVirtualDanso({
   onYeokchwiChange,
   onNoteSounded,
   onLiveNoteChange,
-  externalCalibrateSignal = 0,
 }: VisualVirtualDansoProps) {
   const [airRawHoles, setAirRawHoles] = useState<HoleStates>([
     false,
@@ -81,14 +75,6 @@ export function VisualVirtualDanso({
   onNoteSoundedRef.current = onNoteSounded;
   const onLiveNoteChangeRef = useRef(onLiveNoteChange);
   onLiveNoteChangeRef.current = onLiveNoteChange;
-
-  // 외부 calibrate 신호 수신 시 캘리브레이션 열기
-  useEffect(() => {
-    if (externalCalibrateSignal > 0) {
-      setIsCalibrating(true);
-      setCalibrationSuggestion(null);
-    }
-  }, [externalCalibrateSignal]);
 
   // 40ms Debounce + 최근 3프레임 Modal 상태 필터링으로 전환 잡음 방지
   const { settledHoles, matchedNote, isExactMatch } =

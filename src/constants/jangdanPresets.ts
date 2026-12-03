@@ -2,6 +2,7 @@ export type JangdanId =
   | 'semachi'
   | 'jajinmori'
   | 'hwimori'
+  | 'gutgeori-cheonan'
   | 'jungmori'
   | 'jungjungmori'
   | 'gutgeori';
@@ -11,21 +12,36 @@ export type RhythmGameMode = 'folk-song' | 'beat-only';
 export type FolkSongId =
   | 'miryang-arirang'
   | 'gunbam-taryeong'
-  | 'heung-taryeong';
+  | 'heung-taryeong'
+  | 'cheonan-samgeori';
 
 export interface FolkSongMapping {
   id: FolkSongId;
   title: string;
   subtitle: string;
-  /** 외부 정적 BGM URL (미존재/미지정 시 Tone.Player용 민요 WAV 버퍼 자동 합성) */
+  /** 곡별 유튜브 오디오 스트리밍 URL */
+  youtubeUrl?: string;
+  /** 추출된 YouTube Video ID */
+  youtubeVideoId?: string;
+  /** 외부 정적 BGM URL (폴백용) */
   bgmUrl?: string;
+}
+
+export function extractYouTubeVideoId(url?: string): string | null {
+  if (!url) return null;
+  const match = url.match(
+    /(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([A-Za-z0-9_-]{6,})/,
+  );
+  return match?.[1] ?? null;
 }
 
 export type JangguStroke = '덩' | '쿵' | '따' | null;
 
 export interface JangdanStep {
   stroke: JangguStroke;
-  /** 강약: strong(덩 합장단), medium(쿵), light(따) */
+  /** 화면에 표시할 전통 구음 (예: 기덕, 더러러러 등; 미지정 시 stroke 표시) */
+  gueum?: string;
+  /** 강약: strong(덩 합장단), medium(쿵), light(따/채편) */
   intensity: 'strong' | 'medium' | 'light' | null;
 }
 
@@ -77,6 +93,8 @@ export const JANGDAN_PRESETS: JangdanPreset[] = [
       id: 'miryang-arirang',
       title: '밀양 아리랑',
       subtitle: '세마치 장단에 맞춰 부르는 경쾌한 경상도 민요',
+      youtubeUrl: 'https://youtu.be/STYxBjgVFgA?si=FteMMIz29WFdW87A',
+      youtubeVideoId: 'STYxBjgVFgA',
     },
     groups: [
       {
@@ -119,6 +137,8 @@ export const JANGDAN_PRESETS: JangdanPreset[] = [
       id: 'gunbam-taryeong',
       title: '군밤 타령',
       subtitle: '자진모리 장단과 어우러지는 신나는 경기 민요',
+      youtubeUrl: 'https://youtu.be/3zbAfCrOG8Y?si=C4rlTwB7ioy58J8k',
+      youtubeVideoId: '3zbAfCrOG8Y',
     },
     groups: [
       {
@@ -169,6 +189,8 @@ export const JANGDAN_PRESETS: JangdanPreset[] = [
       id: 'heung-taryeong',
       title: '흥타령',
       subtitle: '빠른 휘모리 장단에 실어 부르는 신명나는 민요',
+      youtubeUrl: 'https://youtu.be/gJhwxhDFcs0?si=jrlzD3uDfzleYs5r',
+      youtubeVideoId: 'gJhwxhDFcs0',
     },
     groups: [
       {
@@ -197,6 +219,59 @@ export const JANGDAN_PRESETS: JangdanPreset[] = [
         steps: [
           { stroke: '쿵', intensity: 'medium' },
           { stroke: '따', intensity: 'light' },
+        ],
+      },
+    ],
+  }),
+  createPreset({
+    id: 'gutgeori-cheonan',
+    name: '굿거리 장단',
+    meter: '12/8박자 (3박 × 4묶음)',
+    tempoLabel: '어깨춤이 절로 나는 흥겨운 템포',
+    defaultBpm: 76,
+    minBpm: 54,
+    maxBpm: 112,
+    subdivisionsPerBeat: 3,
+    description:
+      '덩 기덕 쿵 더러러러 쿵 기덕 쿵 더러러러 기본 패턴에 맞춰 연주하는 굿거리 장단입니다.',
+    folkSong: {
+      id: 'cheonan-samgeori',
+      title: '천안삼거리',
+      subtitle: '굿거리 장단 - 천안삼거리 (흥겨운 경기 민요)',
+      youtubeUrl: 'https://youtu.be/LLRIYCSLeCc?si=1eqasJd1usptJkI5',
+      youtubeVideoId: 'LLRIYCSLeCc',
+    },
+    groups: [
+      {
+        groupLabel: '첫 번째 박 (덩 · 기덕)',
+        steps: [
+          { stroke: '덩', gueum: '덩', intensity: 'strong' },
+          { stroke: null, intensity: null },
+          { stroke: '따', gueum: '기덕', intensity: 'light' },
+        ],
+      },
+      {
+        groupLabel: '두 번째 박 (쿵 · 더러러러)',
+        steps: [
+          { stroke: '쿵', gueum: '쿵', intensity: 'medium' },
+          { stroke: null, intensity: null },
+          { stroke: '따', gueum: '더러러러', intensity: 'light' },
+        ],
+      },
+      {
+        groupLabel: '세 번째 박 (쿵 · 기덕)',
+        steps: [
+          { stroke: '쿵', gueum: '쿵', intensity: 'medium' },
+          { stroke: null, intensity: null },
+          { stroke: '따', gueum: '기덕', intensity: 'light' },
+        ],
+      },
+      {
+        groupLabel: '네 번째 박 (쿵 · 더러러러)',
+        steps: [
+          { stroke: '쿵', gueum: '쿵', intensity: 'medium' },
+          { stroke: null, intensity: null },
+          { stroke: '따', gueum: '더러러러', intensity: 'light' },
         ],
       },
     ],

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   Drum,
   Gamepad2,
@@ -8,10 +9,12 @@ import {
   Play,
   RotateCcw,
   Sparkles,
+  Square,
   Volume2,
 } from 'lucide-react';
 import {
   JANGDAN_PRESETS,
+  extractYouTubeVideoId,
   type JangdanId,
   type JangdanPreset,
   type JangguStroke,
@@ -24,6 +27,10 @@ import {
   RhythmReportModal,
   type NoteOutcome,
 } from '../rhythm/RhythmReportModal';
+import {
+  YouTubeAudioPlayer,
+  type YouTubeAudioPlayerHandle,
+} from '../rhythm/YouTubeAudioPlayer';
 
 interface RhythmGameTabProps {
   onGameComplete?: (jangdanName: string, score: number) => void;
@@ -34,6 +41,7 @@ type ActiveStroke = Exclude<JangguStroke, null>;
 interface FallingBeatNote {
   id: number;
   stroke: ActiveStroke;
+  gueum: string;
   trackIndex: number; // 0: 덩, 1: 쿵, 2: 따
   measureIndex: number;
   spawnTimeMs: number;
@@ -111,8 +119,13 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   const [bgmVolume, setBgmVolume] = useState<number>(0.7);
   const [sfxVolume, setSfxVolume] = useState<number>(0.85);
 
+  const [screen, setScreen] = useState<'select' | 'play'>('select');
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [isStartingAudio, setIsStartingAudio] = useState(false);
+  const [youtubeBgmStatus, setYoutubeBgmStatus] = useState<
+    'idle' | 'loading' | 'playing' | 'paused' | 'error'
+  >('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
   const [scorePoints, setScorePoints] = useState(0);
   const [combo, setCombo] = useState(0);
@@ -134,6 +147,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   const jangdanAudioRef = useRef<JangdanAudioEngine | null>(null);
   const transportEngineRef = useRef<FolkTransportEngine | null>(null);
+  const youtubePlayerRef = useRef<YouTubeAudioPlayerHandle | null>(null);
   const rafRef = useRef<number | null>(null);
   const notesRef = useRef<FallingBeatNote[]>([]);
   const outcomesRef = useRef<NoteOutcome[]>([]);
@@ -161,6 +175,12 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   const useBgmForRound =
     gameMode === 'folk-song' && selectedJangdan.folkSong !== null;
+  const activeYoutubeVideoId = useMemo(
+    () =>
+      selectedJangdan.folkSong?.youtubeVideoId ??
+      extractYouTubeVideoId(selectedJangdan.folkSong?.youtubeUrl),
+    [selectedJangdan.folkSong],
+  );
   const measuresPerRound = useBgmForRound ? 8 : 4;
 
   useEffect(() => {
@@ -176,6 +196,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       if (chuimsaeTimerRef.current !== null) {
         window.clearTimeout(chuimsaeTimerRef.current);
       }
+      youtubePlayerRef.current?.stop();
       transportEngine.dispose();
       jangdan.dispose();
       transportEngineRef.current = null;
@@ -183,9 +204,11 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     };
   }, []);
 
-  // BGM 볼륨 슬라이더 실시간 반영
+  // BGM 볼륨 슬라이더 실시간 반영 (YouTube & 폴백 엔진 동시 반영)
   useEffect(() => {
-    transportEngineRef.current?.setBgmVolume(useBgmForRound ? bgmVolume : 0);
+    const vol = useBgmForRound ? bgmVolume : 0;
+    youtubePlayerRef.current?.setVolume(vol);
+    transportEngineRef.current?.setBgmVolume(vol);
   }, [bgmVolume, useBgmForRound]);
 
   const triggerChuimsae = useCallback((phrase?: string) => {
@@ -258,6 +281,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
             scheduled.push({
               id: noteCounter,
               stroke: step.stroke,
+              gueum: step.gueum ?? step.stroke,
               trackIndex,
               measureIndex: measure,
               spawnTimeMs: targetTimeMs - TRAVEL_TIME_MS,
@@ -280,12 +304,38 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    youtubePlayerRef.current?.stop();
     transportEngineRef.current?.stopSession();
     setIsPlaying(false);
+    setIsPaused(false);
     setIsStartingAudio(false);
     setActiveStepIdx(-1);
     setElapsedMs(0);
   }, []);
+
+  const pauseGame = useCallback(() => {
+    if (!isPlaying) return;
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    transportEngineRef.current?.pauseSession();
+    youtubePlayerRef.current?.pause();
+    setIsPlaying(false);
+    setIsPaused(true);
+    setJudgement({ text: '일시정지됨', tone: 'neutral' });
+  }, [isPlaying]);
+
+  const resumeGame = useCallback(async () => {
+    if (!isPaused) return;
+    if (useBgmForRound && activeYoutubeVideoId) {
+      youtubePlayerRef.current?.resume();
+    }
+    await transportEngineRef.current?.resumeSession();
+    setIsPaused(false);
+    setIsPlaying(true);
+    setJudgement({ text: '연주 재개! 리듬에 맞추세요!', tone: 'neutral' });
+  }, [activeYoutubeVideoId, isPaused, useBgmForRound]);
 
   const handleStepTick = useCallback(
     (stepCursor: number) => {
@@ -297,6 +347,11 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         const vol = sfxVolumeRef.current;
         if (vol > 0.01) {
           jangdanAudioRef.current?.playStroke(step.stroke, 0.58 * vol);
+          if (step.gueum === '기덕' || step.gueum === '더러러러') {
+            window.setTimeout(() => {
+              jangdanAudioRef.current?.playStroke('따', 0.42 * vol);
+            }, 55);
+          }
           if (idx === 0) {
             jangdanAudioRef.current?.playKkwaenggwariAccent(0.14 * vol);
           }
@@ -329,7 +384,9 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       setCombo(0);
       setMaxCombo(0);
       setElapsedMs(0);
+      setIsPaused(false);
       setChuimsaeText(null);
+      setScreen('play');
       setJudgement({
         text: useBgmForRound
           ? `${selectedJangdan.folkSong?.title} 박자에 맞춰 치세요!`
@@ -337,10 +394,18 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         tone: 'neutral',
       });
 
+      // 곡별 유튜브 BGM 스트리밍 재생 (로컬/동일 오디오 버그 제거)
+      const useYouTubeStream = Boolean(useBgmForRound && activeYoutubeVideoId);
+      if (useYouTubeStream && activeYoutubeVideoId) {
+        void youtubePlayerRef.current?.play(activeYoutubeVideoId, bgmVolume);
+      } else {
+        youtubePlayerRef.current?.stop();
+      }
+
       await transportEngineRef.current?.startSession({
         preset: selectedJangdan,
         bpm,
-        useBgm: useBgmForRound,
+        useBgm: useBgmForRound && !useYouTubeStream,
         bgmVolume,
         leadInSec: LEAD_IN_SEC,
         onStepTick: handleStepTick,
@@ -351,6 +416,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       setIsStartingAudio(false);
     }
   }, [
+    activeYoutubeVideoId,
     bgmVolume,
     bpm,
     buildJangdanSchedule,
@@ -374,6 +440,11 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     setJudgement({ text: '준비됨', tone: 'neutral' });
   }, [stopGame]);
 
+  const exitToMenu = useCallback(() => {
+    resetGame();
+    setScreen('select');
+  }, [resetGame]);
+
   const triggerTrackHit = useCallback(
     (trackIndex: number) => {
       const trackInfo = STROKE_TRACKS[trackIndex];
@@ -391,7 +462,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         );
       }
 
-      if (!isPlaying) return;
+      if (!isPlaying || isPaused) return;
 
       const currentTransportMs =
         transportEngineRef.current?.getTransportElapsedMs() ?? 0;
@@ -465,7 +536,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         spawnParticles(78, 58, 'bg-amber-400', 10, 'spark');
       }
     },
-    [isPlaying, spawnParticles, triggerChuimsae],
+    [isPaused, isPlaying, spawnParticles, triggerChuimsae],
   );
 
   // Tone.Transport 기준 프레임 동기화 루프 (낙하 노트 위치 · Miss 판정 · 라운드 종료)
@@ -516,8 +587,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                 : 0),
           0,
         );
+        youtubePlayerRef.current?.stop();
         transportEngineRef.current?.stopSession();
         setIsPlaying(false);
+        setIsPaused(false);
         setActiveStepIdx(-1);
         setElapsedMs(0);
         setJudgement({ text: '장단 완주! 얼쑤!', tone: 'perfect' });
@@ -586,8 +659,13 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
   return (
     <>
+      <YouTubeAudioPlayer
+        ref={youtubePlayerRef}
+        onStatusChange={setYoutubeBgmStatus}
+      />
       <section className="mx-auto max-w-5xl space-y-5">
-        {/* 상단: 모드 전환(민요 연동형 / 장단 전용 연습) & 장단 선택 & 볼륨/BPM 조절 */}
+        {/* 게임 선택 화면: 모드 전환 / 장단 선택 / 볼륨·BPM / 구음 미리보기 / [게임 시작] */}
+        {screen === 'select' && (
         <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
             <div className="flex items-center gap-2.5">
@@ -596,10 +674,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
               </span>
               <div>
                 <h2 className="text-base font-bold text-stone-900">
-                  장단 리듬 게임 모드 선택
+                  장단 리듬 게임 스테이지 선택
                 </h2>
                 <p className="text-xs text-stone-500">
-                  대표 민요 BGM에 맞추는 민요 연동형과 순수 비트 집중 연습 모드를 골라 보세요.
+                  대표 민요 유튜브 BGM과 함께하는 민요 연동형 또는 비트 집중 연습 스테이지를 선택하세요.
                 </p>
               </div>
             </div>
@@ -617,7 +695,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                   }`}
                 >
                   <Music className="h-3.5 w-3.5" />
-                  민요 연동형 (BGM)
+                  민요 연동형 (유튜브 BGM)
                 </button>
                 <button
                   type="button"
@@ -636,8 +714,8 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
             </div>
           </div>
 
-          {/* 모드별 장단 카드 목록 */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          {/* 모드별 장단 카드 목록 (4개 민요 스테이지 포함) */}
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {availablePresets.map((preset) => {
               const isSelected = preset.id === selectedJangdan.id;
               return (
@@ -651,7 +729,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                       : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-1.5">
                     <span className="text-sm font-extrabold">{preset.name}</span>
                     {preset.folkSong ? (
                       <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
@@ -690,9 +768,8 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                     max={selectedJangdan.maxBpm}
                     step={2}
                     value={bpm}
-                    disabled={isPlaying}
                     onChange={(e) => setBpm(Number(e.target.value))}
-                    className="w-24 accent-bamboo-600 disabled:opacity-50"
+                    className="w-24 accent-bamboo-600"
                   />
                 </label>
 
@@ -702,7 +779,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                   }`}
                   title={
                     useBgmForRound
-                      ? '민요 배경음악 볼륨'
+                      ? '유튜브 배경음악 볼륨'
                       : '장단 전용 연습에서는 BGM이 재생되지 않습니다.'
                   }
                 >
@@ -762,23 +839,23 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                     >
                       {group.steps.map((step, sIdx) => {
                         const globalIdx = baseOffset + sIdx;
-                        const isActive = activeStepIdx === globalIdx;
+                        const label = step.gueum ?? step.stroke ?? '·';
                         return (
                           <div
                             key={globalIdx}
-                            className={`flex h-7 items-center justify-center rounded-md border text-xs font-extrabold transition-all ${
-                              isActive
-                                ? step.intensity === 'strong'
-                                  ? 'scale-110 border-amber-500 bg-amber-500 text-white shadow-sm'
-                                  : step.stroke
-                                    ? 'scale-105 border-emerald-500 bg-emerald-500 text-white'
-                                    : 'border-stone-400 bg-stone-300 text-stone-700'
-                                : step.stroke
-                                  ? 'border-stone-200 bg-stone-50 text-stone-800'
-                                  : 'border-dashed border-stone-200 bg-white text-stone-300'
+                            className={`flex h-7 items-center justify-center rounded-md border font-extrabold transition-all ${
+                              label.length >= 4
+                                ? 'text-[10px]'
+                                : label.length >= 2
+                                  ? 'text-[11px]'
+                                  : 'text-xs'
+                            } ${
+                              step.stroke
+                                ? 'border-stone-200 bg-stone-50 text-stone-800'
+                                : 'border-dashed border-stone-200 bg-white text-stone-300'
                             }`}
                           >
-                            {step.stroke ?? '·'}
+                            {label}
                           </div>
                         );
                       })}
@@ -788,16 +865,45 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
               })}
             </div>
           </div>
-        </div>
 
-        {/* 하단: 3트랙 (덩 / 쿵 / 따) 리듬 게임 보드 */}
+          {/* 선택 화면 하단 [게임 시작] 바 */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-stone-100 pt-4">
+            <div className="text-xs text-stone-500">
+              {useBgmForRound && selectedJangdan.folkSong ? (
+                <span>
+                  🎵 선택된 BGM:{' '}
+                  <strong className="text-stone-800">
+                    {selectedJangdan.name} - {selectedJangdan.folkSong.title}
+                  </strong>{' '}
+                  (유튜브 오디오 스트리밍)
+                </span>
+              ) : (
+                <span>🥁 장구·꽹과리 리듬 비트로 시작합니다.</span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={isStartingAudio}
+              onClick={() => void startGame()}
+              className="inline-flex items-center gap-2 rounded-xl bg-bamboo-600 px-6 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-bamboo-700 disabled:opacity-60"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              {isStartingAudio ? '음원 준비 중...' : '게임 시작'}
+            </button>
+          </div>
+        </div>
+        )}
+
+        {/* 게임 플레이 화면: 상단 [일시정지/재개] + [종료(메뉴로)] + 3트랙 보드 */}
+        {screen === 'play' && (
         <div
           key={shakeKey}
           className={`rounded-2xl border border-stone-200 bg-white p-5 shadow-sm ${
             shakeKey > 0 ? 'animate-beat-shake' : ''
           }`}
         >
-          {/* 상단 현재 학습 장단 & 연습곡 정보 배지 + 컨트롤 */}
+          {/* 상단 현재 학습 장단 & 연습곡 정보 배지 + [일시정지/재개] + [종료(메뉴로)] */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
             <div className="flex items-center gap-2.5">
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-bamboo-600 text-white shadow-xs">
@@ -806,7 +912,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-extrabold text-amber-900">
-                    현재 학습 장단: {selectedJangdan.name}
+                    {selectedJangdan.name}
                   </span>
                   <span
                     className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${
@@ -816,20 +922,27 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                     }`}
                   >
                     <Sparkles className="h-3 w-3" />
-                    연습곡:{' '}
                     {useBgmForRound && selectedJangdan.folkSong
-                      ? selectedJangdan.folkSong.title
-                      : '장구·꽹과리 비트 (곡 없음)'}
+                      ? `${selectedJangdan.folkSong.title} (YouTube BGM${
+                          youtubeBgmStatus === 'playing'
+                            ? ' 재생 중'
+                            : youtubeBgmStatus === 'paused'
+                              ? ' 일시정지'
+                              : youtubeBgmStatus === 'loading'
+                                ? ' 로딩 중'
+                                : ''
+                        })`
+                      : '장구·꽹과리 비트'}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-stone-500">
-                  Tone.Transport 박자에 맞춰 하단 덩(1/A), 쿵(2/S), 따(3/D)를 치면 한 장단 성공 시 추임새가 터집니다!
+                  구음에 맞춰 하단 덩(1/A), 쿵(2/S), 따(3/D)를 치면 한 장단 성공 시 추임새가 터집니다!
                 </p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {outcomes.length > 0 && !isPlaying && (
+              {outcomes.length > 0 && !isPlaying && !isPaused && (
                 <button
                   type="button"
                   onClick={() => setIsReportOpen(true)}
@@ -840,38 +953,107 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                 </button>
               )}
 
-              <button
-                type="button"
-                disabled={isStartingAudio}
-                onClick={isPlaying ? stopGame : () => void startGame()}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-60 ${
-                  isPlaying
-                    ? 'bg-rose-600 hover:bg-rose-700'
-                    : 'bg-bamboo-600 hover:bg-bamboo-700'
-                }`}
-              >
-                {isPlaying ? (
-                  <>
-                    <Pause className="h-3.5 w-3.5" />
-                    중지
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5" />
-                    {isStartingAudio ? '음원 로딩 중...' : '게임 시작'}
-                  </>
-                )}
-              </button>
+              {isPlaying ? (
+                <button
+                  type="button"
+                  onClick={pauseGame}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-amber-600"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  일시정지
+                </button>
+              ) : isPaused ? (
+                <button
+                  type="button"
+                  onClick={() => void resumeGame()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-700"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  재개
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isStartingAudio}
+                  onClick={() => void startGame()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-bamboo-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-bamboo-700 disabled:opacity-60"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  다시 시작
+                </button>
+              )}
 
               <button
                 type="button"
-                onClick={resetGame}
-                aria-label="게임 초기화"
+                onClick={() => void startGame()}
+                title="처음부터 다시 시작"
+                aria-label="처음부터 다시 시작"
                 className="rounded-xl border border-stone-200 p-2 text-stone-600 hover:bg-stone-50"
               >
                 <RotateCcw className="h-4 w-4" />
               </button>
+
+              <button
+                type="button"
+                onClick={exitToMenu}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                종료 (메뉴로)
+              </button>
             </div>
+          </div>
+
+          {/* 실시간 장단 구음 가이드 스트립 */}
+          <div
+            className={`mb-3 grid grid-cols-2 gap-1.5 rounded-xl bg-stone-50 p-2 ${
+              selectedJangdan.groups.length === 4
+                ? 'sm:grid-cols-4'
+                : 'sm:grid-cols-3'
+            }`}
+          >
+            {selectedJangdan.groups.map((group) => {
+              const baseOffset = groupStepOffset;
+              groupStepOffset += group.steps.length;
+              return (
+                <div
+                  key={`play-${group.groupLabel}`}
+                  className={`grid gap-1 ${
+                    group.steps.length === 2 ? 'grid-cols-2' : 'grid-cols-3'
+                  }`}
+                >
+                  {group.steps.map((step, sIdx) => {
+                    const globalIdx = baseOffset + sIdx;
+                    const isActive = activeStepIdx === globalIdx;
+                    const label = step.gueum ?? step.stroke ?? '·';
+                    return (
+                      <div
+                        key={`play-step-${globalIdx}`}
+                        className={`flex h-7 items-center justify-center rounded-md border font-extrabold transition-all ${
+                          label.length >= 4
+                            ? 'text-[10px]'
+                            : label.length >= 2
+                              ? 'text-[11px]'
+                              : 'text-xs'
+                        } ${
+                          isActive
+                            ? step.intensity === 'strong'
+                              ? 'scale-105 border-amber-500 bg-amber-500 text-white shadow-sm'
+                              : step.stroke
+                                ? 'scale-105 border-emerald-500 bg-emerald-500 text-white'
+                                : 'border-stone-400 bg-stone-300 text-stone-700'
+                            : step.stroke
+                              ? 'border-stone-200 bg-white text-stone-700'
+                              : 'border-dashed border-stone-200 bg-white/60 text-stone-300'
+                        }`}
+                      >
+                        {label}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
 
           {/* 점수 · 박자 판정 · 콤보 바 (시선 분산 요소 제거) */}
@@ -982,14 +1164,46 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                       top: `${topPercent}%`,
                       left: `${leftPercent}%`,
                     }}
-                    className={`pointer-events-none absolute flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-xl font-black shadow-lg ${
-                      STROKE_TRACKS[note.trackIndex].noteClass
-                    }`}
+                    className={`pointer-events-none absolute flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 font-black shadow-lg ${
+                      note.gueum.length >= 4
+                        ? 'text-[11px] tracking-tight'
+                        : note.gueum.length >= 2
+                          ? 'text-sm'
+                          : 'text-xl'
+                    } ${STROKE_TRACKS[note.trackIndex].noteClass}`}
                   >
-                    {note.stroke}
+                    {note.gueum}
                   </div>
                 );
               })}
+
+            {/* 일시정지 오버레이 */}
+            {isPaused && (
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-stone-950/70 backdrop-blur-[2px]">
+                <p className="text-lg font-black text-white">일시정지됨</p>
+                <p className="text-xs text-stone-300">
+                  유튜브 배경음악과 리듬 노트가 멈춘 시점 그대로 대기 중입니다.
+                </p>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void resumeGame()}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    재개하기
+                  </button>
+                  <button
+                    type="button"
+                    onClick={exitToMenu}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-950/70 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/80"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    종료 (메뉴로)
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* 하단 3개 구음 타격 버튼 (덩, 쿵, 따 — 트랙과 1:1 정렬) */}
             <div className="absolute inset-x-0 bottom-0 grid h-24 grid-cols-3 items-center border-t border-amber-700/40 bg-gradient-to-b from-amber-900/50 to-stone-950/95">
@@ -1023,6 +1237,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
             </div>
           </div>
         </div>
+        )}
       </section>
 
       <RhythmReportModal

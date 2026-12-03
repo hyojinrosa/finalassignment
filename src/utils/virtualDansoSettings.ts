@@ -9,9 +9,6 @@ export interface VirtualDansoConfig {
   handSizeOption: HandSizeOption;
   airDansoEnabled: boolean;
   touchEnabled: boolean;
-  breathEnabled: boolean;
-  breathThreshold: number;
-  sensitivity: number;
 }
 
 export const DEFAULT_VIRTUAL_DANSO_CONFIG: VirtualDansoConfig = {
@@ -19,9 +16,6 @@ export const DEFAULT_VIRTUAL_DANSO_CONFIG: VirtualDansoConfig = {
   handSizeOption: 'default',
   airDansoEnabled: true,
   touchEnabled: false,
-  breathEnabled: false,
-  breathThreshold: 0.025,
-  sensitivity: 62,
 };
 
 export function getVirtualDansoStorageKey(studentId?: string): string {
@@ -66,22 +60,6 @@ export function loadVirtualDansoSettings(
         typeof parsed.touchEnabled === 'boolean'
           ? parsed.touchEnabled
           : fallback.touchEnabled,
-      breathEnabled:
-        typeof parsed.breathEnabled === 'boolean'
-          ? parsed.breathEnabled
-          : fallback.breathEnabled,
-      breathThreshold:
-        typeof parsed.breathThreshold === 'number' &&
-        parsed.breathThreshold >= 0.005 &&
-        parsed.breathThreshold <= 0.15
-          ? parsed.breathThreshold
-          : fallback.breathThreshold,
-      sensitivity:
-        typeof parsed.sensitivity === 'number' &&
-        parsed.sensitivity >= 1 &&
-        parsed.sensitivity <= 100
-          ? parsed.sensitivity
-          : fallback.sensitivity,
     };
   } catch {
     return fallback;
@@ -96,6 +74,6 @@ export function saveVirtualDansoSettings(
     const key = getVirtualDansoStorageKey(studentId);
     window.localStorage.setItem(key, JSON.stringify(config));
   } catch {
-    // 브라우저 저장소 제한 시 메모리 상태만 유지
+    // localStorage 접근 불가 환경에서는 무시
   }
 }
