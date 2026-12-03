@@ -1,37 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Mic, MicOff } from 'lucide-react';
-import {
-  DANSO_NOTES,
-  getBaseYulmyeong,
-  getDansoFrequencyHz,
-} from '../../constants/dansoNotes';
-import {
-  buildCellSubEvents,
-  type JeongganCell,
-} from '../../constants/dansoScores';
+import { DANSO_NOTES } from '../../constants/dansoNotes';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
-import type {
-  DansoScoreYulmyeong,
-  DansoYulmyeong,
-  HoleStates,
-} from '../../types/danso';
+import type { DansoYulmyeong, HoleStates } from '../../types/danso';
 import { matchNoteByHoles } from '../../utils/fingeringDetection';
-import { ToneDansoEngine } from '../../utils/toneDansoEngine';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
 import { FullscreenButton } from '../common/FullscreenButton';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
-import { ScoreViewer } from '../score/ScoreViewer';
 
 interface PracticeTabProps {
   audioPitch: UseAudioPitchReturn;
   onCameraActiveChange: (isActive: boolean) => void;
-  onSongComplete?: (songTitle: string) => void;
 }
 
 export function PracticeTab({
   audioPitch,
   onCameraActiveChange,
-  onSongComplete,
 }: PracticeTabProps) {
   const [targetNoteId, setTargetNoteId] = useState<DansoYulmyeong>(
     DANSO_NOTES[0].id,
@@ -44,19 +28,9 @@ export function PracticeTab({
     false,
     false,
   ]);
-  const previewSynthRef = useRef<ToneDansoEngine | null>(null);
 
   const { isListening, analysis, error: micError, startListening, stopListening } =
     audioPitch;
-
-  useEffect(() => {
-    const engine = new ToneDansoEngine();
-    previewSynthRef.current = engine;
-    return () => {
-      engine.dispose();
-      previewSynthRef.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     onCameraActiveChange(isCameraActive);
@@ -87,30 +61,9 @@ export function PracticeTab({
 
   const isPerfect = isFingeringMatched && isPitchMatched;
 
-  // 실물 악기 모드 악보 뷰어 연동: 올바른 운지(웹캠) 또는 정확한 음정(마이크) 입력 시 전달
-  const liveScoreMatchedNote: DansoYulmyeong | null =
-    isFingeringMatched
-      ? targetNote.id
-      : pitchMatchedNote?.id ?? fingeringMatchedNote?.id ?? null;
-
-  const handlePreviewNote = useCallback((noteId: DansoScoreYulmyeong) => {
-    void previewSynthRef.current?.playSample({
-      frequencyHz: getDansoFrequencyHz(noteId),
-      durationSec: 0.65,
-    });
-  }, []);
-
-  const handlePreviewCell = useCallback(
-    (cell: JeongganCell, cellDurationSec: number) => {
-      const events = buildCellSubEvents(cell, cellDurationSec);
-      void previewSynthRef.current?.playScheduledSequence(events);
-    },
-    [],
-  );
-
   return (
-    <div className="space-y-6">
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+    <div className="space-y-6 pb-4">
+      <section className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
         {/* 왼쪽: 실시간 운지 인식 컴포넌트 */}
         <div className="lg:col-span-7">
           <RealtimeFingeringRecognizer
@@ -294,7 +247,7 @@ export function PracticeTab({
             <p className="mt-2.5 text-center text-xs text-stone-500">
               {analysis.frequencyHz
                 ? `${analysis.frequencyHz.toFixed(1)} Hz · 신뢰도 ${Math.round(analysis.clarity * 100)}%`
-                : '단소 소리를 입력하면 하단 대형 모니터와 악보 뷰어에 연동됩니다.'}
+                : '단소 소리를 입력하면 실시간 통합 판정에 음정과 정확도가 표시됩니다.'}
             </p>
 
             {micError && (
@@ -305,16 +258,6 @@ export function PracticeTab({
           </div>
         </div>
       </section>
-
-      {/* 하단: 실물 악기(웹캠·마이크) 연동 악보 뷰어 */}
-      <ScoreViewer
-        inputMode="real"
-        liveMatchedNote={liveScoreMatchedNote}
-        onTargetNoteChange={(note) => setTargetNoteId(getBaseYulmyeong(note))}
-        onPreviewNote={handlePreviewNote}
-        onPreviewCell={handlePreviewCell}
-        onSongComplete={onSongComplete}
-      />
 
       <TigerCheerMascot
         message={

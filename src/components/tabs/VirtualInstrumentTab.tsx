@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   HandMetal,
-  Mic,
-  MicOff,
   ShieldCheck,
   Volume2,
   Wind,
@@ -15,40 +13,25 @@ import {
   getDansoWesternLabel,
 } from '../../constants/dansoNotes';
 import {
-  buildCellSubEvents,
-  type JeongganCell,
-} from '../../constants/dansoScores';
-import {
   getHandSizeScale,
   type HandSizeOption,
 } from '../../constants/handSize';
-import {
-  computeBreathDynamicGain,
-  useBreathDetector,
-} from '../../hooks/useBreathDetector';
 import { useMultiTouchHoles } from '../../hooks/useMultiTouchHoles';
 import { useStabilizedHoleCombination } from '../../hooks/useStabilizedHoleCombination';
-import type {
-  DansoScoreYulmyeong,
-  DansoYulmyeong,
-  HoleStates,
-} from '../../types/danso';
+import type { HoleStates } from '../../types/danso';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
-import type { PlaybackOrderMode } from '../../utils/playbackSequence';
 import { loadUserProgress } from '../../utils/userProgressStorage';
 import {
   loadVirtualDansoSettings,
   saveVirtualDansoSettings,
   type VirtualDansoConfig,
 } from '../../utils/virtualDansoSettings';
-import { BreathGauge } from '../common/BreathGauge';
 import { DansoTube, type DansoHolePosition } from '../common/DansoTube';
 import { FullscreenButton } from '../common/FullscreenButton';
 import { HandSizeSelector } from '../common/HandSizeSelector';
 import { ScaledDansoStage } from '../common/ScaledDansoStage';
 import { TigerCheerMascot } from '../common/TigerCheerMascot';
 import { RealtimeFingeringRecognizer } from '../practice/RealtimeFingeringRecognizer';
-import { ScoreViewer, type PracticePulse } from '../score/ScoreViewer';
 
 /**
  * 실제 단소(총 길이 약 40cm, 내경 13mm/외경 20mm, 지공 지름 약 7.5mm)의
@@ -70,19 +53,13 @@ const TRANSITION_DEBOUNCE_MS = 40;
 interface VirtualInstrumentTabProps {
   studentId?: string;
   handSize?: HandSizeOption;
-  playbackOrderMode?: PlaybackOrderMode;
-  onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
   onHandSizeChange?: (next: HandSizeOption) => void;
-  onSongComplete?: (songTitle: string) => void;
 }
 
 export function VirtualInstrumentTab({
   studentId,
   handSize,
-  playbackOrderMode,
-  onPlaybackOrderModeChange,
   onHandSizeChange,
-  onSongComplete,
 }: VirtualInstrumentTabProps) {
   const initialHandSize = handSize ?? loadUserProgress().handSize;
   const [dansoSettings, setDansoSettings] = useState<VirtualDansoConfig>(() =>
@@ -106,17 +83,14 @@ export function VirtualInstrumentTab({
   );
 
   const [inputMode, setInputMode] = useState<VirtualInputMode>('air-danso');
-  const [breathGateOn, setBreathGateOn] = useState(false);
   const [isBlowing, setIsBlowing] = useState(false);
   const [isYeokchwi, setIsYeokchwi] = useState(false);
   const [dansoScale, setDansoScale] = useState(1.0);
   const [breathBrightness, setBreathBrightness] = useState(0.55);
   const [vibratoDepth, setVibratoDepth] = useState(0.16);
   const [playOnCombinationSettle, setPlayOnCombinationSettle] = useState(true);
-  const breathDetector = useBreathDetector();
   const [airAutoSound, setAirAutoSound] = useState(true);
   const [airHandsCount, setAirHandsCount] = useState(0);
-  const [virtualPulse, setVirtualPulse] = useState<PracticePulse | null>(null);
 
   // 실시간 원시 지공 배열 (Air-Danso 카메라 또는 멀티터치 포인터 입력)
   const [airRawHoles, setAirRawHoles] = useState<HoleStates>([
@@ -149,7 +123,6 @@ export function VirtualInstrumentTab({
     });
 
   const engineRef = useRef<ToneDansoEngine | null>(null);
-  const pulseSeqRef = useRef(0);
   const activeNoteRef = useRef<string | null>(null);
   const lastHandledTouchSeqRef = useRef(0);
 
@@ -164,13 +137,9 @@ export function VirtualInstrumentTab({
       ? 'A5'
       : 'A4';
 
-  const isMicBreathActive = breathGateOn && breathDetector.isListening;
   const isAirSustaining =
     inputMode === 'air-danso' && airAutoSound && airHandsCount > 0;
-  // 마이크 호흡 연동이 켜져 있을 때는 반드시 입바람이 감지될 때만 발음
-  const isAudioSustaining = isMicBreathActive
-    ? breathDetector.isBlowing
-    : isBlowing || isAirSustaining;
+  const isAudioSustaining = isBlowing || isAirSustaining;
 
   useEffect(() => {
     const engine = new ToneDansoEngine();
@@ -181,17 +150,7 @@ export function VirtualInstrumentTab({
     };
   }, []);
 
-  const emitVirtualPulse = useCallback((noteId: DansoYulmyeong | undefined) => {
-    if (!noteId) return;
-    pulseSeqRef.current += 1;
-    setVirtualPulse({
-      note: noteId,
-      seq: pulseSeqRef.current,
-      source: 'virtual',
-    });
-  }, []);
-
-  // 1) 확정된 조합 음(State-to-Note) + 입바람 게이트(Attack/Release) 연동 (중복 Attack 방지)
+  // 1) 확정된 조합 음(State-to-Note) + 발음(Attack/Release) 연동 (중복 Attack 방지)
   useEffect(() => {
     const noteId = matchedNote?.id ?? null;
     const noteKey = noteId
@@ -221,7 +180,6 @@ export function VirtualInstrumentTab({
         breathAmount: breathBrightness,
         vibratoDepth,
       });
-      emitVirtualPulse(noteId);
       return;
     }
 
@@ -233,7 +191,6 @@ export function VirtualInstrumentTab({
     // 멀티터치 모드: 사용자가 직접 터치한 경우에만 조합 안착 시 발음
     if (
       isExplicitTouchEvent &&
-      !isMicBreathActive &&
       inputMode === 'multi-touch' &&
       playOnCombinationSettle &&
       !isBlowing
@@ -254,7 +211,6 @@ export function VirtualInstrumentTab({
           vibratoDepth,
           durationSec: 0.72,
         });
-        emitVirtualPulse(noteId);
       } else {
         activeNoteRef.current = null;
       }
@@ -264,11 +220,9 @@ export function VirtualInstrumentTab({
   }, [
     activeFreq,
     breathBrightness,
-    emitVirtualPulse,
     inputMode,
     isAudioSustaining,
     isBlowing,
-    isMicBreathActive,
     isYeokchwi,
     matchedNote,
     playOnCombinationSettle,
@@ -276,25 +230,7 @@ export function VirtualInstrumentTab({
     vibratoDepth,
   ]);
 
-  // 2) 입바람 세기(RMS 정규화 값)를 Tone.js 마스터 게인(다이내믹스)에 실시간 연동
-  useEffect(() => {
-    if (isMicBreathActive) {
-      engineRef.current?.setOutputGain(
-        computeBreathDynamicGain(
-          breathDetector.isBlowing,
-          breathDetector.breathIntensity,
-        ),
-      );
-    } else {
-      engineRef.current?.setOutputGain(1);
-    }
-  }, [
-    isMicBreathActive,
-    breathDetector.isBlowing,
-    breathDetector.breathIntensity,
-  ]);
-
-  // 4) 지속 불기 중 음색/주파수 실시간 반영
+  // 2) 지속 불기 중 음색/주파수 실시간 반영
   useEffect(() => {
     if (isAudioSustaining && matchedNote) {
       void engineRef.current?.updateHoldFrequency({
@@ -311,24 +247,12 @@ export function VirtualInstrumentTab({
     vibratoDepth,
   ]);
 
-  const handleToggleMicBreath = useCallback(async () => {
-    if (breathGateOn && breathDetector.isListening) {
-      breathDetector.stopListening();
-      setBreathGateOn(false);
-      engineRef.current?.stopHold();
-    } else {
-      setBreathGateOn(true);
-      await breathDetector.startListening();
-    }
-  }, [breathDetector, breathGateOn]);
-
   const handleAirCoveredHolesChange = useCallback((holes: HoleStates) => {
     setAirRawHoles([...holes] as HoleStates);
   }, []);
 
   const handlePlayOnce = () => {
     setIsBlowing(false);
-    emitVirtualPulse(matchedNote?.id);
     void engineRef.current?.playSample({
       frequencyHz: activeFreq,
       breathAmount: breathBrightness,
@@ -339,47 +263,17 @@ export function VirtualInstrumentTab({
 
   const handleStartBlow = useCallback(() => {
     setIsBlowing(true);
-    emitVirtualPulse(matchedNote?.id);
     void engineRef.current?.startHold({
       frequencyHz: activeFreq,
       breathAmount: breathBrightness,
       vibratoDepth,
     });
-  }, [
-    activeFreq,
-    breathBrightness,
-    emitVirtualPulse,
-    matchedNote?.id,
-    vibratoDepth,
-  ]);
+  }, [activeFreq, breathBrightness, vibratoDepth]);
 
   const handleStopBlow = useCallback(() => {
     setIsBlowing(false);
     engineRef.current?.stopHold();
   }, []);
-
-  const handlePreviewNote = useCallback(
-    (noteId: DansoScoreYulmyeong) => {
-      void engineRef.current?.playSample({
-        frequencyHz: getDansoFrequencyHz(noteId, isYeokchwi),
-        breathAmount: breathBrightness,
-        vibratoDepth,
-        durationSec: 0.7,
-      });
-    },
-    [isYeokchwi, breathBrightness, vibratoDepth],
-  );
-
-  const handlePreviewCell = useCallback(
-    (cell: JeongganCell, cellDurationSec: number) => {
-      const events = buildCellSubEvents(cell, cellDurationSec, isYeokchwi);
-      void engineRef.current?.playScheduledSequence(events, {
-        breathAmount: breathBrightness,
-        vibratoDepth,
-      });
-    },
-    [isYeokchwi, breathBrightness, vibratoDepth],
-  );
 
   const handleModeSwitch = (nextMode: VirtualInputMode) => {
     if (nextMode === inputMode) return;
@@ -390,7 +284,7 @@ export function VirtualInstrumentTab({
   const binaryCombination = settledHoles.map((c) => (c ? 1 : 0));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-4">
       <section className="mx-auto flex max-w-6xl flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
         {/* 상단 헤더 + 모드 전환(메인: AI 허공 운지 / 보조: 멀티터치) + 컨트롤 */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
@@ -431,29 +325,6 @@ export function VirtualInstrumentTab({
                 멀티터치 연주 (보조)
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={() => void handleToggleMicBreath()}
-              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
-                isMicBreathActive
-                  ? breathDetector.isBlowing
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'bg-sky-600 text-white shadow-sm hover:bg-sky-700'
-                  : 'border border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
-              }`}
-            >
-              {isMicBreathActive ? (
-                <Mic className="h-4 w-4 animate-pulse" />
-              ) : (
-                <MicOff className="h-4 w-4" />
-              )}
-              {isMicBreathActive
-                ? breathDetector.isBlowing
-                  ? '바람 감지됨!'
-                  : '마이크 호흡 대기 중'
-                : '마이크 호흡 시작'}
-            </button>
 
             <button
               type="button"
@@ -510,23 +381,16 @@ export function VirtualInstrumentTab({
               <div className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/75 px-3.5 py-2 text-xs">
                   <span className="font-bold text-emerald-900">
-                    {isMicBreathActive
-                      ? '마이크 호흡 연동 중: 손가락으로 지공을 막고 취구에 바람을 불면 소리가 납니다.'
-                      : '허공에서 손가락을 반투명 단소 구멍에 올리면 조합에 맞춰 소리가 납니다.'}
+                    허공에서 손가락을 반투명 단소 구멍에 올리면 조합에 맞춰 소리가 납니다.
                   </span>
                   <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold text-emerald-800">
                     <input
                       type="checkbox"
                       checked={airAutoSound}
-                      disabled={isMicBreathActive}
                       onChange={(e) => setAirAutoSound(e.target.checked)}
                       className="accent-emerald-600"
                     />
-                    <span>
-                      {isMicBreathActive
-                        ? '호흡 연동 우선 적용 중'
-                        : '허공 운지 시 자동 소리 내기'}
-                    </span>
+                    <span>허공 운지 시 자동 소리 내기</span>
                   </label>
                 </div>
 
@@ -648,23 +512,6 @@ export function VirtualInstrumentTab({
               </div>
             </div>
 
-            {/* 1.5 마이크 입바람 호흡 인식 & 실시간 호흡 게이지 / 민감도 조절 */}
-            <BreathGauge
-              isActive={isMicBreathActive}
-              isBlowing={breathDetector.isBlowing}
-              breathIntensity={breathDetector.breathIntensity}
-              threshold={breathDetector.threshold}
-              sensitivity={breathDetector.sensitivity}
-              onSensitivityChange={(val) => {
-                breathDetector.setSensitivity(val);
-                const updated = { ...dansoSettings, sensitivity: val };
-                setDansoSettings(updated);
-                saveVirtualDansoSettings(studentId, updated);
-              }}
-              onToggleMic={() => void handleToggleMicBreath()}
-              error={breathDetector.error}
-            />
-
             {/* 2. 국악 율명 5음 조합 매핑 테이블 */}
             <div className="rounded-xl border border-stone-200 bg-white p-3.5">
               <p className="mb-2 text-xs font-bold text-stone-700">
@@ -772,26 +619,6 @@ export function VirtualInstrumentTab({
             </div>
           </div>
         </div>
-      </section>
-
-      {/* 하단: 지공 조합 연동 악보 뷰어 */}
-      <section className="mx-auto max-w-6xl">
-        <ScoreViewer
-          inputMode="virtual"
-          virtualPulse={virtualPulse}
-          playbackOrderMode={playbackOrderMode}
-          onPlaybackOrderModeChange={onPlaybackOrderModeChange}
-          breathStatus={{
-            isActive: isMicBreathActive,
-            isBlowing: breathDetector.isBlowing,
-            breathIntensity: breathDetector.breathIntensity,
-            threshold: breathDetector.threshold,
-            onToggleMic: () => void handleToggleMicBreath(),
-          }}
-          onPreviewNote={handlePreviewNote}
-          onPreviewCell={handlePreviewCell}
-          onSongComplete={onSongComplete}
-        />
       </section>
 
       <TigerCheerMascot

@@ -11,6 +11,8 @@ interface StaffScoreViewProps {
   activeCellIndex: number | null;
   beatProgress?: number;
   completedUpTo?: number;
+  playingYulmyeong?: DansoScoreYulmyeong | null;
+  interactive?: boolean;
   onSelectNote?: (yulmyeong: DansoScoreYulmyeong, cellIndex: number) => void;
 }
 
@@ -40,6 +42,8 @@ export function StaffScoreView({
   activeCellIndex,
   beatProgress = 0,
   completedUpTo = -1,
+  playingYulmyeong = null,
+  interactive = true,
   onSelectNote,
 }: StaffScoreViewProps) {
   const rows: Array<typeof score.cells> = [];
@@ -115,20 +119,42 @@ export function StaffScoreView({
                 const noteY = isCheong ? Math.max(28, basePos.y - 18) : basePos.y;
                 const meta = getScoreNoteMeta(cell.note);
                 const isHalfNote = cell.duration >= 2;
+                const isMatchedNoteGlow = Boolean(
+                  playingYulmyeong &&
+                    getBaseYulmyeong(playingYulmyeong) === baseId,
+                );
                 const noteColor = isActive
                   ? '#059669'
-                  : isCompleted
-                    ? '#486336'
-                    : isCheong
-                      ? '#0284c7'
-                      : '#1c1917';
+                  : isMatchedNoteGlow
+                    ? '#d97706'
+                    : isCompleted
+                      ? '#486336'
+                      : isCheong
+                        ? '#0284c7'
+                        : '#1c1917';
 
                 return (
                   <g
                     key={globalIndex}
-                    onClick={() => onSelectNote?.(cell.note!, globalIndex)}
-                    className="cursor-pointer"
+                    onClick={
+                      interactive
+                        ? () => onSelectNote?.(cell.note!, globalIndex)
+                        : undefined
+                    }
+                    className={interactive ? 'cursor-pointer' : undefined}
                   >
+                    {!isActive && isMatchedNoteGlow && (
+                      <rect
+                        x={cx - 25}
+                        y={6}
+                        width={50}
+                        height={118}
+                        rx={10}
+                        fill="#fef3c7"
+                        stroke="#f59e0b"
+                        strokeWidth={2}
+                      />
+                    )}
                     {isActive && (
                       <>
                         <rect

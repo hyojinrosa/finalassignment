@@ -146,7 +146,6 @@ export function App() {
               <PracticeTab
                 audioPitch={audioPitch}
                 onCameraActiveChange={handleCameraActiveChange}
-                onSongComplete={handleSongComplete}
               />
             }
           />
@@ -156,10 +155,7 @@ export function App() {
               <VirtualInstrumentTab
                 studentId={progress.userName}
                 handSize={progress.handSize}
-                playbackOrderMode={progress.playbackOrderMode}
-                onPlaybackOrderModeChange={handlePlaybackOrderModeChange}
                 onHandSizeChange={handleHandSizeChange}
-                onSongComplete={handleSongComplete}
               />
             }
           />

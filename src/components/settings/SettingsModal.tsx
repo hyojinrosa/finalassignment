@@ -126,7 +126,7 @@ export function SettingsModal({
                 정간보 자동 재생 순서 모드
               </p>
               <p className="mt-0.5 text-[11px] text-sky-800/80">
-                화면의 행·열 읽기 순서와 원본 데이터 순서를 선택할 수 있습니다.
+                전통 정간보 읽기 방향(우측→좌측 열, 위→아래)과 원본 데이터 순서를 선택할 수 있습니다.
               </p>
               <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-xl bg-sky-100/70 p-1 text-[11px] font-bold">
                 <button
@@ -138,7 +138,7 @@ export function SettingsModal({
                       : 'text-sky-800/70 hover:text-sky-950'
                   }`}
                 >
-                  세로 열 우선 (기본)
+                  우측→좌측 전통 정간보 (기본)
                 </button>
                 <button
                   type="button"

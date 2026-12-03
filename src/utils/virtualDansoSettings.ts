@@ -17,8 +17,8 @@ export interface VirtualDansoConfig {
 export const DEFAULT_VIRTUAL_DANSO_CONFIG: VirtualDansoConfig = {
   holeSpacingScale: 1.0,
   handSizeOption: 'default',
-  airDansoEnabled: false,
-  touchEnabled: true,
+  airDansoEnabled: true,
+  touchEnabled: false,
   breathEnabled: false,
   breathThreshold: 0.025,
   sensitivity: 62,

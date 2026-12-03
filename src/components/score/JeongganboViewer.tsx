@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
-import { Music, Wind } from 'lucide-react';
-import { getScoreNoteMeta } from '../../constants/dansoNotes';
+import { Music } from 'lucide-react';
+import { getBaseYulmyeong, getScoreNoteMeta } from '../../constants/dansoNotes';
 import {
   getCellTokens,
   type DansoScore,
@@ -26,6 +26,10 @@ interface JeongganboViewerProps {
   playbackOrder?: number[];
   /** 디버그 모드: 각 셀에 시각적 재생 인덱스(.debug-index) 오버레이 표시 */
   debugMode?: boolean;
+  /** 현재 웹캠/악기로 불고 있는 율명 — 악보 내 일치하는 칸에 불빛 하이라이트 표시 */
+  playingYulmyeong?: DansoScoreYulmyeong | null;
+  /** false이면 정간보 칸/음표 클릭 및 터치 발성 이벤트를 비활성화 */
+  interactive?: boolean;
   /** 칸 전체(div.jeonggan) 클릭 시: 분할된 음들을 박자에 맞춰 순차 재생 */
   onSelectCell?: (cell: JeongganCell, cellIndex: number) => void;
   /** 분할 칸 내 특정 음 버튼 직접 클릭 시: 클릭한 개별 음만 즉시 재생 */
@@ -122,6 +126,8 @@ export function JeongganboViewer({
   containerRef,
   playbackOrder,
   debugMode = false,
+  playingYulmyeong = null,
+  interactive = true,
   onSelectCell,
   onSelectSubNote,
   onSelectNote,
@@ -182,7 +188,7 @@ export function JeongganboViewer({
   );
 
   const handleCellActivate = (cell: JeongganCell, idx: number) => {
-    if (!cell.note) return;
+    if (!interactive || !cell.note) return;
     if (onSelectCell) {
       onSelectCell(cell, idx);
     } else {
@@ -197,6 +203,7 @@ export function JeongganboViewer({
     const isHoldOnly =
       cell.kind === 'hold' || (tokens.length === 1 && tokens[0] === '-');
     const isPlayable = cell.note !== null;
+    const isCellClickable = interactive && isPlayable;
     const isActive = !isCompleted && activeCellIndex === idx;
     const cellSeqPosition = positionByCellIndex.get(idx) ?? idx;
     const isPast =
@@ -205,6 +212,18 @@ export function JeongganboViewer({
         cellSeqPosition < activeSeqPosition &&
         isPlayable);
     const isSubdivided = tokens.length > 1;
+    const playingBaseId = playingYulmyeong
+      ? getBaseYulmyeong(playingYulmyeong)
+      : null;
+    const isMatchedNoteGlow = Boolean(
+      playingBaseId &&
+        tokens.some(
+          (tok) =>
+            tok !== '-' &&
+            tok !== '△' &&
+            getBaseYulmyeong(tok as DansoScoreYulmyeong) === playingBaseId,
+        ),
+    );
 
     // 현재 칸 내부의 분할 하이라이트 범위 결정 (클릭 시퀀스 우선, 그 다음 자동 재생 beatProgress)
     let activeRange: { start: number; end: number } | null = null;
@@ -234,34 +253,51 @@ export function JeongganboViewer({
         }}
         data-cell-index={idx}
         data-cell-id={cell.id ?? `${score.id}-cell-${idx}`}
-        role={isPlayable ? 'button' : undefined}
-        tabIndex={isPlayable ? 0 : undefined}
-        aria-disabled={!isPlayable}
-        onClick={() => handleCellActivate(cell, idx)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleCellActivate(cell, idx);
-          }
-        }}
+        role={isCellClickable ? 'button' : undefined}
+        tabIndex={isCellClickable ? 0 : undefined}
+        aria-disabled={!isCellClickable}
+        data-matched-playing={isMatchedNoteGlow ? 'true' : undefined}
+        onClick={isCellClickable ? () => handleCellActivate(cell, idx) : undefined}
+        onKeyDown={
+          isCellClickable
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  handleCellActivate(cell, idx);
+                }
+              }
+            : undefined
+        }
         className={`jeonggan gangan-cell relative flex min-h-[78px] w-full flex-col items-center justify-center overflow-hidden rounded-lg border p-1.5 text-center transition-all duration-200 ${
-          isActive
-            ? 'z-10 scale-[1.03] border-emerald-600 bg-emerald-50 shadow-sm ring-2 ring-emerald-500/45'
-            : isPast
-              ? 'border-bamboo-500/30 bg-bamboo-50/55 text-bamboo-700'
-              : isPlayable
-                ? 'cursor-pointer border-amber-800/30 bg-white/95 hover:border-bamboo-500'
-                : isRestOnly
-                  ? 'cursor-default border-dashed border-rose-300/80 bg-rose-50/40'
-                  : 'cursor-default border-amber-800/20 bg-amber-50/30'
+          isActive && isMatchedNoteGlow
+            ? 'z-10 scale-[1.04] border-emerald-500 bg-emerald-100/95 shadow-[0_0_20px_rgba(16,185,129,0.7)] ring-4 ring-amber-400/80'
+            : isActive
+              ? 'z-10 scale-[1.03] border-emerald-600 bg-emerald-50 shadow-sm ring-2 ring-emerald-500/45'
+              : isMatchedNoteGlow
+                ? 'z-[5] border-amber-400 bg-amber-50/95 shadow-[0_0_16px_rgba(245,158,11,0.55)] ring-2 ring-amber-400/85'
+                : isPast
+                  ? 'border-bamboo-500/30 bg-bamboo-50/55 text-bamboo-700'
+                  : isCellClickable
+                    ? 'cursor-pointer border-amber-800/30 bg-white/95 hover:border-bamboo-500'
+                    : isPlayable
+                      ? 'cursor-default border-amber-800/30 bg-white/95'
+                      : isRestOnly
+                        ? 'cursor-default border-dashed border-rose-300/80 bg-rose-50/40'
+                        : 'cursor-default border-amber-800/20 bg-amber-50/30'
         }`}
       >
+        {isMatchedNoteGlow && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 animate-pulse bg-amber-300/20"
+          />
+        )}
         {debugMode && (
           <span
-            title={`시각적 재생 순번 #${cellSeqPosition + 1} (원본 셀 #${idx + 1})`}
-            className="debug-index pointer-events-none absolute top-1 left-1 z-20 rounded bg-violet-600 px-1.5 py-0.5 font-mono text-[10px] font-black text-white shadow-xs"
+            title={`재생 순번 ${cellSeqPosition + 1} (원본 칸 #${idx + 1})`}
+            className="debug-index pointer-events-none absolute top-1 left-1 z-20 rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-black leading-none text-white shadow-xs"
           >
-            #{cellSeqPosition + 1}
+            {cellSeqPosition + 1}
           </span>
         )}
         {isActive && (
@@ -276,7 +312,7 @@ export function JeongganboViewer({
 
         {/* 좌측 상단 칸 번호 + 우측 상단 가사 */}
         <span className="relative z-10 flex w-full items-center justify-between text-[9px] font-medium text-stone-400">
-          <span>{idx + 1}</span>
+          <span className={debugMode ? 'invisible' : ''}>{idx + 1}</span>
           {cell.label && (
             <span className="rounded bg-amber-100 px-1 text-[10px] font-bold text-amber-900">
               {cell.label}
@@ -296,12 +332,19 @@ export function JeongganboViewer({
             <span className="text-sm font-black text-rose-500">△</span>
           ) : (
             tokens.map((tok, tIdx) => {
+              const isTokenMatchedGlow = Boolean(
+                playingBaseId &&
+                  tok !== '-' &&
+                  tok !== '△' &&
+                  getBaseYulmyeong(tok as DansoScoreYulmyeong) === playingBaseId,
+              );
               const isTokenActive =
-                activeRange !== null &&
-                tIdx >= activeRange.start &&
-                tIdx <= activeRange.end;
+                (activeRange !== null &&
+                  tIdx >= activeRange.start &&
+                  tIdx <= activeRange.end) ||
+                isTokenMatchedGlow;
               const isIndividualNote =
-                isSubdivided && tok !== '-' && tok !== '△';
+                interactive && isSubdivided && tok !== '-' && tok !== '△';
 
               if (isIndividualNote) {
                 return (
@@ -361,7 +404,9 @@ export function JeongganboViewer({
       {/* 읽기 방향 & 기호 범례 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-800/15 pb-2 text-[11px] text-stone-600">
         <span className="font-semibold text-amber-900">
-          ← 칸 테두리 클릭: 분할 음 순차 재생 · 칸 안 개별 율명 클릭: 그 음만 즉시 듣기
+          {interactive
+            ? '← 칸 테두리 클릭: 분할 음 순차 재생 · 칸 안 개별 율명 클릭: 그 음만 즉시 듣기'
+            : '📷 웹캠 손가락 운지가 인식되면 악보에서 일치하는 율명 칸에 불빛이 켜집니다'}
         </span>
         <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold">
           <span className="rounded bg-white/90 px-1.5 py-0.5 text-stone-600">
@@ -372,8 +417,7 @@ export function JeongganboViewer({
           </span>
           {hasCheongseong && (
             <span className="inline-flex items-center gap-1 rounded bg-sky-100 px-1.5 py-0.5 text-sky-800">
-              <Wind className="h-3 w-3" />
-              氵 청성(높은음 · 세찬 입김)
+              氵 청성(높은음 · 2옥타브)
             </span>
           )}
         </div>

@@ -4,31 +4,26 @@ import * as Tone from 'tone';
 import {
   BookOpen,
   Bug,
-  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FolderHeart,
   Grid,
-  HandMetal,
   ListOrdered,
   Music,
   Pause,
   PenTool,
   Play,
   RotateCcw,
-  Ruler,
   Sparkles,
   Square,
   Volume2,
   VolumeX,
-  Wind,
 } from 'lucide-react';
 import {
   getBaseYulmyeong,
   getScoreNoteMeta,
 } from '../../constants/dansoNotes';
-import { getHandSizeScale } from '../../constants/handSize';
 import {
   DANSO_SAMPLE_SCORES,
   type DansoScore,
@@ -41,7 +36,7 @@ import {
 import { useCustomScores } from '../../hooks/useCustomScores';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
 import { useVisualPlaybackSequence } from '../../hooks/useVisualPlaybackSequence';
-import type { DansoScoreYulmyeong } from '../../types/danso';
+import type { DansoScoreYulmyeong, DansoYulmyeong } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
 import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
 import {
@@ -49,9 +44,11 @@ import {
   type PlaybackOrderMode,
   type PlaybackSequenceResult,
 } from '../../utils/playbackSequence';
-import type { VirtualDansoConfig } from '../../utils/virtualDansoSettings';
-import { BreathGauge } from '../common/BreathGauge';
-import { HandSizeToggle } from '../common/HandSizeToggle';
+import {
+  DEFAULT_VIRTUAL_DANSO_CONFIG,
+  type VirtualDansoConfig,
+} from '../../utils/virtualDansoSettings';
+import { VisualVirtualDanso } from '../practice/VisualVirtualDanso';
 import { CustomScoreLibrary } from './CustomScoreLibrary';
 import { JeongganboViewer } from './JeongganboViewer';
 import { StaffScoreView } from './StaffScoreView';
@@ -67,14 +64,6 @@ export interface PracticePulse {
   source: 'fingering' | 'pitch' | 'virtual';
 }
 
-export interface ScoreBreathStatus {
-  isActive: boolean;
-  isBlowing: boolean;
-  breathIntensity: number;
-  threshold: number;
-  onToggleMic?: () => void;
-}
-
 interface ScoreViewerProps {
   inputMode: 'real' | 'virtual';
   /** 실시간 연속 입력 (실물 악기 모드: 웹캠 운지 또는 마이크 음정) */
@@ -87,8 +76,6 @@ interface ScoreViewerProps {
   onDansoSettingsChange?: (settings: VirtualDansoConfig) => void;
   /** 손 크기 캘리브레이션 트리거 */
   calibrateDanso?: () => void;
-  /** 악보 한 켠에 표시할 실시간 호흡 상태 */
-  breathStatus?: ScoreBreathStatus;
   /** 재생 순서 모드 (기본 visualRowMajor: 왼쪽->오른쪽, 위->아래) */
   playbackOrderMode?: PlaybackOrderMode;
   onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
@@ -117,8 +104,6 @@ export function ScoreViewer({
   virtualPulse = null,
   virtualDansoConfig,
   onDansoSettingsChange,
-  calibrateDanso,
-  breathStatus,
   playbackOrderMode,
   onPlaybackOrderModeChange,
   onPlaybackSequenceComputed,
@@ -138,9 +123,32 @@ export function ScoreViewer({
   const [practiceMode, setPracticeMode] = useState(true);
   const [localOrderMode, setLocalOrderMode] =
     useState<PlaybackOrderMode>('visualRowMajor');
-  const [debugSequenceOn, setDebugSequenceOn] = useState(false);
+  const [debugSequenceOn, setDebugSequenceOn] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
   const [isCompleted, setIsCompleted] = useState(false);
+
+  // 웹캠 가상 단소 연동 상태 (MediaPipe Hands 전용)
+  const [localDansoConfig, setLocalDansoConfig] = useState<VirtualDansoConfig>(
+    () => ({
+      ...(virtualDansoConfig ?? DEFAULT_VIRTUAL_DANSO_CONFIG),
+      airDansoEnabled: true,
+      touchEnabled: false,
+    }),
+  );
+  const effectiveDansoConfig: VirtualDansoConfig = virtualDansoConfig
+    ? { ...virtualDansoConfig, airDansoEnabled: true, touchEnabled: false }
+    : localDansoConfig;
+  const handleDansoConfigChange = useCallback(
+    (next: VirtualDansoConfig) => {
+      const normalized = { ...next, airDansoEnabled: true, touchEnabled: false };
+      setLocalDansoConfig(normalized);
+      onDansoSettingsChange?.(normalized);
+    },
+    [onDansoSettingsChange],
+  );
+  const [webcamYeokchwi, setWebcamYeokchwi] = useState(false);
+  const [liveWebcamNote, setLiveWebcamNote] =
+    useState<DansoScoreYulmyeong | null>(null);
 
   const effectiveOrderMode = playbackOrderMode ?? localOrderMode;
   const handleToggleOrderMode = useCallback(
@@ -161,18 +169,14 @@ export function ScoreViewer({
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [currentBeatPulse, setCurrentBeatPulse] = useState(0);
 
+  const scoreContainerRef = useRef<HTMLDivElement | null>(null);
   const metronomeRef = useRef<MetronomeAudio | null>(null);
   const modelPlayerRef = useRef<ModelPerformancePlayer | null>(null);
   const lastAdvanceAtRef = useRef<number>(0);
   const lastMatchedNoteRef = useRef<DansoScoreYulmyeong | null>(null);
   const lastPulseSeqRef = useRef<number>(0);
 
-  const {
-    subHighlight,
-    playCellSequence,
-    playSingleSubNote,
-    stopCellSequence,
-  } = useCellSequencePlayback();
+  const { subHighlight, stopCellSequence } = useCellSequencePlayback();
 
   const allScores: DansoScore[] = useMemo(
     () => [...DANSO_SAMPLE_SCORES, ...customScores],
@@ -192,10 +196,12 @@ export function ScoreViewer({
   }, []);
 
   const { sequenceResult, recomputeNow } = useVisualPlaybackSequence({
+    containerRef: scoreContainerRef,
     score: selectedScore,
     mode: effectiveOrderMode,
     bpm,
     debugMode: debugSequenceOn,
+    active: viewerTab === 'practice' && scoreFormat === 'jeongganbo',
     onComputed: onPlaybackSequenceComputed,
   });
 
@@ -526,7 +532,7 @@ export function ScoreViewer({
               >
                 {inputMode === 'real'
                   ? '실물 악기 연동 (웹캠 · 마이크)'
-                  : '가상 악기 연동 (지공 터치)'}
+                  : '웹캠 가상 단소 연동 (MediaPipe Hands)'}
               </span>
             </div>
             <p className="text-xs text-stone-500">
@@ -572,12 +578,12 @@ export function ScoreViewer({
                   : 'visualRowMajor',
               )
             }
-            title="재생 순서 기준 전환 (세로 열 우선 ↔ 악보 데이터 순)"
+            title="재생 순서 기준 전환 (우측→좌측 전통 정간보 ↔ 악보 데이터 순)"
             className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
           >
             <ListOrdered className="h-3.5 w-3.5" />
             {effectiveOrderMode === 'visualRowMajor'
-              ? '세로 열 우선'
+              ? '우측→좌측 정간보'
               : '악보 원순서'}
           </button>
 
@@ -586,7 +592,7 @@ export function ScoreViewer({
             onClick={() => setDebugSequenceOn((prev) => !prev)}
             className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-semibold transition-colors ${
               debugSequenceOn
-                ? 'border-violet-400 bg-violet-50 text-violet-800'
+                ? 'border-blue-500 bg-blue-50 text-blue-800'
                 : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
             }`}
           >
@@ -863,12 +869,6 @@ export function ScoreViewer({
                 .filter(Boolean)
                 .join('·') || '모두 열기'}
             </span>
-            {currentNoteMeta?.isCheongseong && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-sky-300 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
-                <Wind className="h-3.5 w-3.5 animate-breath-flow" />
-                청성(높은음) · 입김을 가늘고 세게!
-              </span>
-            )}
           </div>
         )}
 
@@ -904,101 +904,26 @@ export function ScoreViewer({
         </div>
       </div>
 
-      {/* 가상 단소 설정 연동 바 (손 크기 / 허공·터치 모드 / 호흡 민감도 / 캘리브레이션) */}
-      {virtualDansoConfig && onDansoSettingsChange && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/45 p-3 text-xs">
-          <div className="min-w-[240px] flex-1">
-            <HandSizeToggle
-              compact
-              value={virtualDansoConfig.handSizeOption}
-              onChange={(option) =>
-                onDansoSettingsChange({
-                  ...virtualDansoConfig,
-                  handSizeOption: option,
-                  holeSpacingScale: getHandSizeScale(option),
-                })
-              }
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-xl border border-stone-200 bg-white p-1">
-              <button
-                type="button"
-                onClick={() =>
-                  onDansoSettingsChange({
-                    ...virtualDansoConfig,
-                    airDansoEnabled: true,
-                    touchEnabled: false,
-                  })
-                }
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition-colors ${
-                  virtualDansoConfig.airDansoEnabled
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <Camera className="h-3.5 w-3.5" />
-                허공 운지
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onDansoSettingsChange({
-                    ...virtualDansoConfig,
-                    airDansoEnabled: false,
-                    touchEnabled: true,
-                  })
-                }
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition-colors ${
-                  !virtualDansoConfig.airDansoEnabled
-                    ? 'bg-amber-500 text-white'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                <HandMetal className="h-3.5 w-3.5" />
-                터치
-              </button>
+      {/* 악보 본문 + 웹캠 가상 단소 분할 레이아웃 (터치 발성 비활성 + 불빛 하이라이트 연동) */}
+      <div className="mt-4 grid grid-cols-1 items-start gap-4 lg:grid-cols-[1.45fr_1fr]">
+        <div className="min-w-0 space-y-2.5">
+          {liveWebcamNote && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 shadow-2xs">
+              <span>
+                📷 웹캠 인식 연주 중: <strong className="text-sm">{liveWebcamNote}</strong>
+              </span>
+              <span className="text-[11px] font-semibold text-amber-700">
+                악보에서 일치하는 율명 칸에 불빛이 들어옵니다
+              </span>
             </div>
+          )}
 
-            <label className="flex items-center gap-1.5 rounded-xl border border-sky-200 bg-white px-2.5 py-1.5 font-semibold text-sky-900">
-              <span>호흡 민감도</span>
-              <input
-                type="range"
-                min={1}
-                max={100}
-                step={1}
-                value={virtualDansoConfig.sensitivity}
-                onChange={(e) =>
-                  onDansoSettingsChange({
-                    ...virtualDansoConfig,
-                    sensitivity: Number(e.target.value),
-                  })
-                }
-                className="w-20 accent-sky-600"
-              />
-            </label>
-
-            {calibrateDanso && (
-              <button
-                type="button"
-                onClick={calibrateDanso}
-                className="inline-flex items-center gap-1 rounded-xl border border-violet-300 bg-white px-2.5 py-1.5 font-bold text-violet-800 hover:bg-violet-50"
-              >
-                <Ruler className="h-3.5 w-3.5" />
-                캘리브레이션
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 악보 본문 (정간보 격자 또는 일반 오선보) + 세로 호흡 게이지 */}
-      <div className="mt-4 flex items-start gap-3">
-        <div className="min-w-0 flex-1">
           {scoreFormat === 'jeongganbo' ? (
             <JeongganboViewer
               embedded
+              interactive={false}
+              playingYulmyeong={liveWebcamNote}
+              containerRef={scoreContainerRef}
               score={selectedScore}
               playbackOrder={playbackOrder}
               debugMode={debugSequenceOn}
@@ -1009,71 +934,49 @@ export function ScoreViewer({
               beatProgress={beatProgress}
               isBeatPlaying={isBeatPlaying}
               isCompleted={isCompleted}
-              onSelectCell={(cell, idx) => {
-                stopModelPlayback();
-                setIsBeatPlaying(false);
-                setBeatProgress(0);
-                setIsCompleted(false);
-                setActiveIndex(idx);
-                const { cellDurationSec } = playCellSequence(cell, idx, bpm, {
-                  withAudio: false,
-                });
-                if (onPreviewCell) {
-                  onPreviewCell(cell, cellDurationSec);
-                } else if (cell.note) {
-                  onPreviewNote?.(cell.note);
-                }
-              }}
-              onSelectSubNote={(yulmyeong, idx, tokenIndex) => {
-                stopModelPlayback();
-                setIsBeatPlaying(false);
-                setBeatProgress(0);
-                setIsCompleted(false);
-                setActiveIndex(idx);
-                playSingleSubNote(yulmyeong, idx, tokenIndex);
-                onPreviewNote?.(yulmyeong);
-              }}
             />
           ) : (
             <StaffScoreView
               score={selectedScore}
+              interactive={false}
+              playingYulmyeong={liveWebcamNote}
               activeCellIndex={isCompleted ? null : activeIndex}
               beatProgress={isBeatPlaying ? beatProgress : 1}
               completedUpTo={
                 isCompleted ? selectedScore.cells.length : activeIndex - 1
               }
-              onSelectNote={(yulmyeong, idx) => {
-                setIsBeatPlaying(false);
-                setBeatProgress(0);
-                setIsCompleted(false);
-                setActiveIndex(idx);
-                onPreviewNote?.(yulmyeong);
-              }}
             />
           )}
         </div>
 
-        {breathStatus && (
-          <div className="hidden shrink-0 sm:block">
-            <BreathGauge
-              orientation="vertical"
-              isActive={breathStatus.isActive}
-              isBlowing={breathStatus.isBlowing}
-              breathIntensity={breathStatus.breathIntensity}
-              threshold={breathStatus.threshold}
-              sensitivity={virtualDansoConfig?.sensitivity ?? 62}
-              onSensitivityChange={(val) => {
-                if (virtualDansoConfig && onDansoSettingsChange) {
-                  onDansoSettingsChange({
-                    ...virtualDansoConfig,
-                    sensitivity: val,
-                  });
-                }
-              }}
-              onToggleMic={breathStatus.onToggleMic ?? (() => {})}
-            />
+        <aside className="rounded-2xl border border-stone-200 bg-white p-4 shadow-2xs">
+          <div className="mb-3 border-b border-stone-100 pb-2">
+            <h3 className="text-sm font-bold text-stone-900">
+              웹캠 가상 단소 운지 (MediaPipe Hands)
+            </h3>
+            <p className="text-[11px] text-stone-500">
+              손가락 운지가 인식되면 소리가 재생되고 일치하는 악보 칸이 빛납니다.
+            </p>
           </div>
-        )}
+          <VisualVirtualDanso
+            config={effectiveDansoConfig}
+            onConfigChange={handleDansoConfigChange}
+            yeokchwi={webcamYeokchwi}
+            onYeokchwiChange={setWebcamYeokchwi}
+            onLiveNoteChange={setLiveWebcamNote}
+            onNoteSounded={(noteId: DansoYulmyeong) => {
+              if (
+                !isBeatPlaying &&
+                practiceMode &&
+                !isCompleted &&
+                currentTargetNote &&
+                noteId === getBaseYulmyeong(currentTargetNote)
+              ) {
+                advanceToNextPlayable();
+              }
+            }}
+          />
+        </aside>
       </div>
         </>
       )}

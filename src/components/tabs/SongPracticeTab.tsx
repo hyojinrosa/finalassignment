@@ -20,13 +20,8 @@ import {
   Square,
   Volume2,
   VolumeX,
-  Wind,
 } from 'lucide-react';
-import {
-  DANSO_NOTES,
-  getDansoFrequencyHz,
-  getScoreNoteMeta,
-} from '../../constants/dansoNotes';
+import { getScoreNoteMeta } from '../../constants/dansoNotes';
 import {
   DANSO_SAMPLE_SCORES,
   type DansoScore,
@@ -46,7 +41,6 @@ import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
 import type {
   DansoScoreYulmyeong,
   DansoYulmyeong,
-  HoleStates,
 } from '../../types/danso';
 import { MetronomeAudio } from '../../utils/metronome';
 import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
@@ -106,7 +100,7 @@ export function SongPracticeTab({
   const [localOrderMode, setLocalOrderMode] = useState<PlaybackOrderMode>(
     () => playbackOrderMode ?? loadUserProgress().playbackOrderMode,
   );
-  const [debugSequenceOn, setDebugSequenceOn] = useState(false);
+  const [debugSequenceOn, setDebugSequenceOn] = useState(true);
   const effectiveOrderMode = playbackOrderMode ?? localOrderMode;
 
   const handleToggleOrderMode = useCallback(
@@ -162,10 +156,12 @@ export function SongPracticeTab({
   const [bpm, setBpm] = useState(DANSO_SAMPLE_SCORES[0].bpm);
   const [metronomeSoundOn, setMetronomeSoundOn] = useState(true);
 
-  // 보조 가상 단소 운지 · 확대 비율 · 청성 호흡 상태
+  // 보조 가상 단소 확대 비율 · 청성 상태 · 실시간 웹캠 연주 음
   const [dansoScale, setDansoScale] = useState(1.0);
+  const [liveWebcamNote, setLiveWebcamNote] =
+    useState<DansoScoreYulmyeong | null>(null);
   const [stepFeedback, setStepFeedback] = useState<string>(
-    '강조된 정간 칸의 음을 마이크나 가상 단소로 연주해 보세요.',
+    '웹캠을 켜고 손가락으로 가상 단소 지공을 막아 연주해 보세요.',
   );
 
   const metronomeRef = useRef<MetronomeAudio | null>(null);
@@ -174,20 +170,10 @@ export function SongPracticeTab({
   const lastStepAdvanceAtRef = useRef<number>(0);
   const lastPitchNoteRef = useRef<DansoScoreYulmyeong | null>(null);
   const [miniYeokchwi, setMiniYeokchwi] = useState(false);
-  const [guideHoles, setGuideHoles] = useState<HoleStates>([
-    true,
-    false,
-    false,
-    false,
-    false,
-  ]);
 
-  const {
-    subHighlight,
-    playCellSequence,
-    playSingleSubNote,
-    stopCellSequence,
-  } = useCellSequencePlayback();
+  const scoreContainerRef = useRef<HTMLDivElement | null>(null);
+  const { subHighlight, playCellSequence, stopCellSequence } =
+    useCellSequencePlayback();
 
   const allScores: DansoScore[] = useMemo(() => {
     const base = [...DANSO_SAMPLE_SCORES, ...customScores];
@@ -235,10 +221,12 @@ export function SongPracticeTab({
   }, []);
 
   const { sequenceResult, recomputeNow } = useVisualPlaybackSequence({
+    containerRef: scoreContainerRef,
     score: selectedScore,
     mode: effectiveOrderMode,
     bpm,
     debugMode: debugSequenceOn,
+    active: libraryTab === 'presets',
   });
 
   const playbackOrder = sequenceResult.playbackOrder;
@@ -349,10 +337,9 @@ export function SongPracticeTab({
     stopModelPlayback,
   ]);
 
-  // 목표 음이 바뀔 때 가상 단소 가이드 운지 & 청성(역취) 호흡 상태 동기화
+  // 목표 음이 바뀔 때 청성(역취) 옥타브 상태 동기화
   useEffect(() => {
     if (targetNoteMeta) {
-      setGuideHoles([...targetNoteMeta.holes] as HoleStates);
       setMiniYeokchwi(targetNoteMeta.isCheongseong);
     }
   }, [targetNoteMeta]);
@@ -457,7 +444,7 @@ export function SongPracticeTab({
     advanceToNextPlayable,
   ]);
 
-  // VisualVirtualDanso에서 유효 발음(지공 조합 + 호흡/터치) 완료 시 진도 판정
+  // VisualVirtualDanso에서 웹캠 손 운지 조합으로 유효 발음 완료 시 진도 판정
   const handleVirtualNoteSounded = useCallback(
     (noteId: DansoYulmyeong, playedYeokchwi: boolean) => {
       const playedId: DansoScoreYulmyeong = playedYeokchwi
@@ -472,24 +459,12 @@ export function SongPracticeTab({
           advanceToNextPlayable();
         } else {
           setStepFeedback(
-            `방금 연주한 음은 '${playedId}'예요. 목표 음 '${targetNoteMeta.id}'를 연주해 보세요!`,
+            `웹캠 인식 음: '${playedId}' · 목표 음 '${targetNoteMeta.id}' 운지를 잡아 보세요!`,
           );
         }
       }
     },
     [practiceMode, isCompleted, targetNoteMeta, advanceToNextPlayable],
-  );
-
-  // 하단 원터치 율명 버튼용 직접 미리듣기 + 진도 판정
-  const handlePlayOneTouchNote = useCallback(
-    (noteId: DansoYulmyeong) => {
-      void synthRef.current?.playSample({
-        frequencyHz: getDansoFrequencyHz(noteId, miniYeokchwi),
-        durationSec: 0.7,
-      });
-      handleVirtualNoteSounded(noteId, miniYeokchwi);
-    },
-    [miniYeokchwi, handleVirtualNoteSounded],
   );
 
   const handleSelectSong = (songId: string) => {
@@ -586,12 +561,12 @@ export function SongPracticeTab({
                       : 'visualRowMajor',
                   )
                 }
-                title="재생 순서 기준 전환 (세로 열 우선 ↔ 악보 원순서)"
+                title="재생 순서 기준 전환 (우측→좌측 전통 정간보 ↔ 악보 원순서)"
                 className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
               >
                 <ListOrdered className="h-3.5 w-3.5" />
                 {effectiveOrderMode === 'visualRowMajor'
-                  ? '세로 열 우선'
+                  ? '우측→좌측 정간보'
                   : '악보 원순서'}
               </button>
               <button
@@ -599,7 +574,7 @@ export function SongPracticeTab({
                 onClick={() => setDebugSequenceOn((prev) => !prev)}
                 className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                   debugSequenceOn
-                    ? 'border-violet-400 bg-violet-50 text-violet-800'
+                    ? 'border-blue-500 bg-blue-50 text-blue-800'
                     : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
                 }`}
               >
@@ -887,10 +862,24 @@ export function SongPracticeTab({
             </div>
           )}
 
-          {/* 화면 중앙 대형 정간보(井 형태) 격자 */}
-          <div className="mt-4">
+          {/* 화면 중앙 대형 정간보(井 형태) 격자 (터치/클릭 발성 비활성 + 웹캠 연주 음 불빛 하이라이트) */}
+          <div className="mt-4 space-y-2.5">
+            {liveWebcamNote && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 shadow-2xs">
+                <span>
+                  📷 웹캠 인식 연주 중: <strong className="text-sm">{liveWebcamNote}</strong>
+                </span>
+                <span className="text-[11px] font-semibold text-amber-700">
+                  악보에서 일치하는 율명 칸에 불빛이 들어옵니다
+                </span>
+              </div>
+            )}
+
             <JeongganboViewer
               embedded
+              interactive={false}
+              playingYulmyeong={liveWebcamNote}
+              containerRef={scoreContainerRef}
               score={selectedScore}
               playbackOrder={playbackOrder}
               debugMode={debugSequenceOn}
@@ -901,27 +890,6 @@ export function SongPracticeTab({
               beatProgress={beatProgress}
               isBeatPlaying={practiceMode === 'auto' && isAutoPlaying}
               isCompleted={isCompleted}
-              onSelectCell={(cell, idx) => {
-                stopModelPlayback();
-                setIsAutoPlaying(false);
-                setBeatProgress(0);
-                setIsCompleted(false);
-                setActiveIndex(idx);
-                playCellSequence(cell, idx, bpm, {
-                  engine: synthRef.current,
-                  withAudio: true,
-                });
-              }}
-              onSelectSubNote={(yulmyeong, idx, tokenIndex) => {
-                stopModelPlayback();
-                setIsAutoPlaying(false);
-                setBeatProgress(0);
-                setIsCompleted(false);
-                setActiveIndex(idx);
-                playSingleSubNote(yulmyeong, idx, tokenIndex, {
-                  engine: synthRef.current,
-                });
-              }}
             />
           </div>
             </>
@@ -929,16 +897,16 @@ export function SongPracticeTab({
         </div>
       </div>
 
-      {/* 오른쪽(60%): 확대/멀티터치 가상 단소 & 현재 운지법 패널 */}
+      {/* 오른쪽: 웹캠 가상 단소(MediaPipe Hands) & 현재 운지법 패널 */}
       <aside className="flex flex-col space-y-4">
         <div className="flex flex-1 flex-col rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between border-b border-stone-100 pb-3">
             <div>
               <h3 className="text-base font-bold text-stone-900">
-                실물 확대 가상 단소 &amp; 운지 가이드
+                웹캠 가상 단소 (MediaPipe Hands)
               </h3>
               <p className="text-xs text-stone-500">
-                악기 크기 슬라이더(0.5~2.0x)와 멀티터치로 편하게 연주해 보세요.
+                카메라 앞에서 손가락으로 가상 지공을 막아 소리를 내고 악보를 연주하세요.
               </p>
             </div>
             <img
@@ -948,7 +916,7 @@ export function SongPracticeTab({
             />
           </div>
 
-          {/* 현재 목표 음 표시 (청성 삼수변 氵 및 호흡 압력 피드백 포함) */}
+          {/* 현재 목표 음 표시 */}
           <div className="mt-4 rounded-xl bg-stone-50 p-3.5 text-center">
             <p className="text-[11px] font-medium text-stone-500">
               지금 연주할 음
@@ -983,47 +951,11 @@ export function SongPracticeTab({
                     .join('·') || '모두 열기'}{' '}
                   막기
                 </p>
-
-                {/* 높은음(청성)일 때 세찬 입김 호흡 가이드 */}
-                <div
-                  className={`mt-2.5 rounded-lg border px-2.5 py-2 text-left text-[11px] ${
-                    targetNoteMeta.isCheongseong
-                      ? 'border-sky-300 bg-sky-50 text-sky-900'
-                      : 'border-stone-200 bg-white text-stone-600'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold">
-                    <span className="inline-flex items-center gap-1">
-                      <Wind
-                        className={`h-3.5 w-3.5 ${
-                          targetNoteMeta.isCheongseong
-                            ? 'text-sky-600 animate-breath-flow'
-                            : 'text-stone-400'
-                        }`}
-                      />
-                      {targetNoteMeta.isCheongseong
-                        ? '청성 (높은음 · 입김 세게!)'
-                        : '평취 (기본음 · 고른 입김)'}
-                    </span>
-                    <span>
-                      {targetNoteMeta.isCheongseong ? '강함 90%' : '보통 50%'}
-                    </span>
-                  </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        targetNoteMeta.isCheongseong
-                          ? 'w-11/12 bg-gradient-to-r from-sky-500 to-rose-500'
-                          : 'w-1/2 bg-emerald-500'
-                      }`}
-                    />
-                  </div>
-                </div>
               </>
             )}
           </div>
 
-          {/* 통합 가상 단소(손 크기 맞춤 · 허공 운지 · 호흡 연동 · 캘리브레이션) + 원터치 단축 바 */}
+          {/* 통합 웹캠 가상 단소(손 크기 맞춤 · 허공 운지 · 캘리브레이션) */}
           <div className="mt-3 flex flex-1 flex-col gap-4">
             <VisualVirtualDanso
               config={effectiveConfig}
@@ -1032,50 +964,9 @@ export function SongPracticeTab({
               onYeokchwiChange={setMiniYeokchwi}
               dansoScale={dansoScale}
               onDansoScaleChange={setDansoScale}
-              guideHoles={guideHoles}
               onNoteSounded={handleVirtualNoteSounded}
+              onLiveNoteChange={setLiveWebcamNote}
             />
-
-            {/* 빠른 5음 원터치 연주 바 */}
-            <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5">
-              <div className="mb-1.5 flex items-center justify-between gap-1">
-                <p className="text-[11px] font-bold text-stone-600">
-                  원터치 율명 미리듣기
-                </p>
-                <span className="text-[10px] font-semibold text-stone-500">
-                  {miniYeokchwi ? '청성(역취 2옥타브)' : '평취(기본음)'}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-1.5">
-                {DANSO_NOTES.map((note) => {
-                  const isTarget = note.id === targetNoteMeta?.baseId;
-                  const freqHz = getDansoFrequencyHz(note.id, miniYeokchwi);
-                  return (
-                    <button
-                      key={note.id}
-                      type="button"
-                      onClick={() => {
-                        setGuideHoles([...note.holes] as HoleStates);
-                        handlePlayOneTouchNote(note.id);
-                      }}
-                      className={`flex flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-xs font-bold transition-all active:scale-95 ${
-                        isTarget
-                          ? 'border-emerald-500 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-400/40'
-                          : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
-                      }`}
-                    >
-                      <span>
-                        {miniYeokchwi ? `청${note.id}` : note.id} (
-                        {miniYeokchwi ? `氵${note.hanja}` : note.hanja})
-                      </span>
-                      <span className="text-[10px] font-medium text-stone-500">
-                        {Math.round(freqHz)}Hz
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         </div>
       </aside>
