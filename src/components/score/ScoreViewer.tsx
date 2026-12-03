@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import * as Tone from 'tone';
 import {
   BookOpen,
   Bug,
@@ -160,11 +161,6 @@ export function ScoreViewer({
   const [metronomeOn, setMetronomeOn] = useState(false);
   const [currentBeatPulse, setCurrentBeatPulse] = useState(0);
 
-  const scoreContainerRef = useRef<HTMLDivElement | null>(null);
-  const currentSeqCursorRef = useRef(0);
-  const isModelPlayingRef = useRef(false);
-  isModelPlayingRef.current = isModelPlaying;
-
   const metronomeRef = useRef<MetronomeAudio | null>(null);
   const modelPlayerRef = useRef<ModelPerformancePlayer | null>(null);
   const lastAdvanceAtRef = useRef<number>(0);
@@ -193,32 +189,14 @@ export function ScoreViewer({
   const handleModelComplete = useCallback(() => {
     setIsModelPlaying(false);
     setModelSubHighlight(null);
-    currentSeqCursorRef.current = 0;
   }, []);
 
   const { sequenceResult, recomputeNow } = useVisualPlaybackSequence({
-    containerRef: scoreContainerRef,
     score: selectedScore,
     mode: effectiveOrderMode,
     bpm,
     debugMode: debugSequenceOn,
     onComputed: onPlaybackSequenceComputed,
-    onLayoutReschedule: (nextResult) => {
-      if (isModelPlayingRef.current) {
-        // 재생 중 레이아웃 변경 시 다음 재생 인덱스부터 재스케줄링
-        modelPlayerRef.current?.rescheduleFromStep(
-          currentSeqCursorRef.current + 1,
-          nextResult.sequence,
-          bpm,
-          (cellIndex, startToken, endToken, seqIndex) => {
-            currentSeqCursorRef.current = seqIndex;
-            setActiveIndex(cellIndex);
-            setModelSubHighlight({ cellIndex, startToken, endToken });
-          },
-          handleModelComplete,
-        );
-      }
-    },
   });
 
   const playbackOrder = sequenceResult.playbackOrder;
@@ -230,6 +208,25 @@ export function ScoreViewer({
       ),
     [playbackOrder, selectedScore.cells],
   );
+
+  // 곡 또는 정렬 모드 변경 시 계산된 시퀀스의 첫 연주 가능 셀로 시작 포인터 동기화
+  const lastSeqInitKeyRef = useRef<string>('');
+  useEffect(() => {
+    const sig = `${selectedScore.id}:${effectiveOrderMode}:${playbackOrder.slice(0, 4).join(',')}`;
+    if (sig !== lastSeqInitKeyRef.current && !isBeatPlaying && !isModelPlaying) {
+      lastSeqInitKeyRef.current = sig;
+      if (playableIndices[0] !== undefined) {
+        setActiveIndex(playableIndices[0]);
+      }
+    }
+  }, [
+    selectedScore.id,
+    effectiveOrderMode,
+    playbackOrder,
+    playableIndices,
+    isBeatPlaying,
+    isModelPlaying,
+  ]);
 
   const currentCell = selectedScore.cells[activeIndex];
   const currentTargetNote = currentCell?.note ?? null;
@@ -243,6 +240,8 @@ export function ScoreViewer({
     metronomeRef.current = metro;
     modelPlayerRef.current = modelPlayer;
     return () => {
+      Tone.getTransport().stop();
+      Tone.getTransport().cancel(0);
       metro.dispose();
       modelPlayer.dispose();
       metronomeRef.current = null;
@@ -269,22 +268,20 @@ export function ScoreViewer({
       return;
     }
 
-    // 재생 시작 직전 현재 DOM 좌표 기준으로 재생 시퀀스 재계산
-    const latest = recomputeNow(false);
+    // 재생 시작 직전 데이터 기반 Column-Major 재생 시퀀스 산출
+    const latest = recomputeNow();
 
     setIsBeatPlaying(false);
     stopCellSequence();
     setBeatProgress(0);
     setIsCompleted(false);
     setIsModelPlaying(true);
-    currentSeqCursorRef.current = 0;
 
     await modelPlayerRef.current?.start({
       score: selectedScore,
       bpm,
       sequence: latest.sequence,
-      onHighlightStep: (cellIndex, startToken, endToken, seqIndex) => {
-        currentSeqCursorRef.current = seqIndex;
+      onHighlightStep: (cellIndex, startToken, endToken) => {
         setActiveIndex(cellIndex);
         setModelSubHighlight({ cellIndex, startToken, endToken });
       },
@@ -480,7 +477,7 @@ export function ScoreViewer({
     stopCellSequence();
     setIsBeatPlaying(false);
     setBeatProgress(0);
-    const latest = recomputeNow(false);
+    const latest = recomputeNow();
     const firstPlayable = latest.playbackOrder.find(
       (idx) => selectedScore.cells[idx]?.note !== null,
     );
@@ -575,12 +572,12 @@ export function ScoreViewer({
                   : 'visualRowMajor',
               )
             }
-            title="재생 순서 기준 전환 (화면 행 우선 ↔ 악보 데이터 순)"
+            title="재생 순서 기준 전환 (세로 열 우선 ↔ 악보 데이터 순)"
             className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100"
           >
             <ListOrdered className="h-3.5 w-3.5" />
             {effectiveOrderMode === 'visualRowMajor'
-              ? '화면 행 우선'
+              ? '세로 열 우선'
               : '악보 원순서'}
           </button>
 
@@ -733,7 +730,7 @@ export function ScoreViewer({
               if (isCompleted) {
                 handleReset();
               } else if (!isBeatPlaying) {
-                const latest = recomputeNow(false);
+                const latest = recomputeNow();
                 if (!latest.playbackOrder.includes(activeIndex)) {
                   setActiveIndex(latest.playbackOrder[0] ?? 0);
                 }
@@ -1002,7 +999,6 @@ export function ScoreViewer({
           {scoreFormat === 'jeongganbo' ? (
             <JeongganboViewer
               embedded
-              containerRef={scoreContainerRef}
               score={selectedScore}
               playbackOrder={playbackOrder}
               debugMode={debugSequenceOn}

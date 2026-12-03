@@ -129,6 +129,7 @@ export function VirtualInstrumentTab({
 
   const {
     holes: touchRawHoles,
+    userInputSeq: touchInputSeq,
     lastTouchAtRef,
     handleHolePointerDown,
     handleHolePointerUp,
@@ -149,8 +150,8 @@ export function VirtualInstrumentTab({
 
   const engineRef = useRef<ToneDansoEngine | null>(null);
   const pulseSeqRef = useRef(0);
-  const prevPlayedNoteIdRef = useRef<DansoYulmyeong | null>(null);
-  const prevSustainingRef = useRef(false);
+  const activeNoteRef = useRef<string | null>(null);
+  const lastHandledTouchSeqRef = useRef(0);
 
   const activeFreq = matchedNote
     ? getDansoFrequencyHz(matchedNote.id, isYeokchwi)
@@ -190,43 +191,75 @@ export function VirtualInstrumentTab({
     });
   }, []);
 
-  // 1) 확정된 조합 음(State-to-Note) + 입바람 게이트(Attack/Release) 연동
+  // 1) 확정된 조합 음(State-to-Note) + 입바람 게이트(Attack/Release) 연동 (중복 Attack 방지)
   useEffect(() => {
     const noteId = matchedNote?.id ?? null;
-    const justStartedSustaining =
-      isAudioSustaining && !prevSustainingRef.current;
-    prevSustainingRef.current = isAudioSustaining;
+    const noteKey = noteId
+      ? `${noteId}:${isYeokchwi ? 'yeok' : 'pyeong'}`
+      : null;
+    const isExplicitTouchEvent = touchInputSeq > lastHandledTouchSeqRef.current;
 
-    if (isAudioSustaining && matchedNote) {
+    if (inputMode === 'air-danso') {
+      lastHandledTouchSeqRef.current = touchInputSeq;
+    }
+
+    if (isAudioSustaining && noteId && noteKey) {
+      if (activeNoteRef.current === noteKey) {
+        return;
+      }
+      if (activeNoteRef.current !== null) {
+        engineRef.current?.stopHold();
+      }
+      activeNoteRef.current = noteKey;
+      console.log('[VirtualInstrumentTab] triggerAttack(hold):', {
+        mode: inputMode,
+        noteKey,
+        frequencyHz: activeFreq,
+      });
       void engineRef.current?.startHold({
         frequencyHz: activeFreq,
         breathAmount: breathBrightness,
         vibratoDepth,
       });
-    } else if (!isAudioSustaining) {
-      engineRef.current?.stopHold();
+      emitVirtualPulse(noteId);
+      return;
     }
 
-    if (noteId && (noteId !== prevPlayedNoteIdRef.current || justStartedSustaining)) {
-      prevPlayedNoteIdRef.current = noteId;
-      emitVirtualPulse(noteId);
+    if (!isAudioSustaining && activeNoteRef.current !== null) {
+      engineRef.current?.stopHold();
+      activeNoteRef.current = null;
+    }
 
-      // 마이크 호흡 모드가 꺼진 상태의 멀티터치 모드에서만 조합 안착 자동 발음 허용
-      if (
-        !isMicBreathActive &&
-        inputMode === 'multi-touch' &&
-        playOnCombinationSettle &&
-        !isBlowing
-      ) {
+    // 멀티터치 모드: 사용자가 직접 터치한 경우에만 조합 안착 시 발음
+    if (
+      isExplicitTouchEvent &&
+      !isMicBreathActive &&
+      inputMode === 'multi-touch' &&
+      playOnCombinationSettle &&
+      !isBlowing
+    ) {
+      lastHandledTouchSeqRef.current = touchInputSeq;
+      if (noteId && noteKey) {
+        if (activeNoteRef.current === noteKey) return;
+        if (activeNoteRef.current !== null) engineRef.current?.stopHold();
+        activeNoteRef.current = noteKey;
+        console.log('[VirtualInstrumentTab] triggerAttack(touch):', {
+          mode: 'multi-touch',
+          noteKey,
+          frequencyHz: activeFreq,
+        });
         void engineRef.current?.playSample({
           frequencyHz: activeFreq,
           breathAmount: breathBrightness,
           vibratoDepth,
           durationSec: 0.72,
         });
+        emitVirtualPulse(noteId);
+      } else {
+        activeNoteRef.current = null;
       }
     } else if (!noteId) {
-      prevPlayedNoteIdRef.current = null;
+      activeNoteRef.current = null;
     }
   }, [
     activeFreq,
@@ -236,8 +269,10 @@ export function VirtualInstrumentTab({
     isAudioSustaining,
     isBlowing,
     isMicBreathActive,
+    isYeokchwi,
     matchedNote,
     playOnCombinationSettle,
+    touchInputSeq,
     vibratoDepth,
   ]);
 

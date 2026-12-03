@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import * as Tone from 'tone';
 import {
   BookOpen,
   Bug,
@@ -188,11 +189,6 @@ export function SongPracticeTab({
     stopCellSequence,
   } = useCellSequencePlayback();
 
-  const scoreContainerRef = useRef<HTMLDivElement | null>(null);
-  const currentSeqCursorRef = useRef(0);
-  const isModelPlayingRef = useRef(false);
-  isModelPlayingRef.current = isModelPlaying;
-
   const allScores: DansoScore[] = useMemo(() => {
     const base = [...DANSO_SAMPLE_SCORES, ...customScores];
     const handed = initialCustomScore ?? routeCustomState?.customScore;
@@ -236,30 +232,13 @@ export function SongPracticeTab({
   const handleModelComplete = useCallback(() => {
     setIsModelPlaying(false);
     setModelSubHighlight(null);
-    currentSeqCursorRef.current = 0;
   }, []);
 
   const { sequenceResult, recomputeNow } = useVisualPlaybackSequence({
-    containerRef: scoreContainerRef,
     score: selectedScore,
     mode: effectiveOrderMode,
     bpm,
     debugMode: debugSequenceOn,
-    onLayoutReschedule: (nextResult) => {
-      if (isModelPlayingRef.current) {
-        modelPlayerRef.current?.rescheduleFromStep(
-          currentSeqCursorRef.current + 1,
-          nextResult.sequence,
-          bpm,
-          (cellIndex, startToken, endToken, seqIndex) => {
-            currentSeqCursorRef.current = seqIndex;
-            setActiveIndex(cellIndex);
-            setModelSubHighlight({ cellIndex, startToken, endToken });
-          },
-          handleModelComplete,
-        );
-      }
-    },
   });
 
   const playbackOrder = sequenceResult.playbackOrder;
@@ -271,6 +250,25 @@ export function SongPracticeTab({
       ),
     [playbackOrder, selectedScore.cells],
   );
+
+  // 곡 또는 정렬 모드 변경 시 계산된 세로 열 우선 시퀀스의 첫 연주 가능 셀로 동기화
+  const lastSeqInitKeyRef = useRef<string>('');
+  useEffect(() => {
+    const sig = `${selectedScore.id}:${effectiveOrderMode}:${playbackOrder.slice(0, 4).join(',')}`;
+    if (sig !== lastSeqInitKeyRef.current && !isAutoPlaying && !isModelPlaying) {
+      lastSeqInitKeyRef.current = sig;
+      if (playableIndices[0] !== undefined) {
+        setActiveIndex(playableIndices[0]);
+      }
+    }
+  }, [
+    selectedScore.id,
+    effectiveOrderMode,
+    playbackOrder,
+    playableIndices,
+    isAutoPlaying,
+    isModelPlaying,
+  ]);
 
   const currentCell = selectedScore.cells[activeIndex];
   const targetNoteId = currentCell?.note ?? null;
@@ -287,6 +285,8 @@ export function SongPracticeTab({
     synthRef.current = synth;
     modelPlayerRef.current = modelPlayer;
     return () => {
+      Tone.getTransport().stop();
+      Tone.getTransport().cancel(0);
       metro.dispose();
       synth.dispose();
       modelPlayer.dispose();
@@ -315,21 +315,19 @@ export function SongPracticeTab({
       return;
     }
 
-    const latest = recomputeNow(false);
+    const latest = recomputeNow();
 
     setIsAutoPlaying(false);
     stopCellSequence();
     setBeatProgress(0);
     setIsCompleted(false);
     setIsModelPlaying(true);
-    currentSeqCursorRef.current = 0;
 
     await modelPlayerRef.current?.start({
       score: selectedScore,
       bpm,
       sequence: latest.sequence,
-      onHighlightStep: (cellIndex, startToken, endToken, seqIndex) => {
-        currentSeqCursorRef.current = seqIndex;
+      onHighlightStep: (cellIndex, startToken, endToken) => {
         setActiveIndex(cellIndex);
         setModelSubHighlight({ cellIndex, startToken, endToken });
       },
@@ -514,7 +512,7 @@ export function SongPracticeTab({
     stopCellSequence();
     setIsAutoPlaying(false);
     setBeatProgress(0);
-    const latest = recomputeNow(false);
+    const latest = recomputeNow();
     const first = latest.playbackOrder.find(
       (idx) => selectedScore.cells[idx]?.note !== null,
     );
@@ -588,12 +586,12 @@ export function SongPracticeTab({
                       : 'visualRowMajor',
                   )
                 }
-                title="재생 순서 기준 전환 (화면 행 우선 ↔ 악보 원순서)"
+                title="재생 순서 기준 전환 (세로 열 우선 ↔ 악보 원순서)"
                 className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
               >
                 <ListOrdered className="h-3.5 w-3.5" />
                 {effectiveOrderMode === 'visualRowMajor'
-                  ? '화면 행 우선'
+                  ? '세로 열 우선'
                   : '악보 원순서'}
               </button>
               <button
@@ -893,7 +891,6 @@ export function SongPracticeTab({
           <div className="mt-4">
             <JeongganboViewer
               embedded
-              containerRef={scoreContainerRef}
               score={selectedScore}
               playbackOrder={playbackOrder}
               debugMode={debugSequenceOn}

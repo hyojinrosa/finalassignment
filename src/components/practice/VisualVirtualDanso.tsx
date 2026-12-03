@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
+import * as Tone from 'tone';
 import {
   Camera,
   HandMetal,
@@ -101,8 +102,9 @@ export function VisualVirtualDanso({
   } | null>(null);
 
   const engineRef = useRef<ToneDansoEngine | null>(null);
-  const prevPlayedNoteRef = useRef<DansoYulmyeong | null>(null);
-  const prevSustainingRef = useRef(false);
+  // 현재 발성 중인 음 추적 (동일 음 중복 triggerAttack 방지 및 전환 시 이전 음 release 후 발성)
+  const activeNoteRef = useRef<string | null>(null);
+  const lastHandledTouchSeqRef = useRef(0);
   const onNoteSoundedRef = useRef(onNoteSounded);
   onNoteSoundedRef.current = onNoteSounded;
 
@@ -129,6 +131,7 @@ export function VisualVirtualDanso({
   const {
     holes: touchRawHoles,
     setHoles: setTouchRawHoles,
+    userInputSeq: touchInputSeq,
     handleHolePointerDown,
     handleHolePointerUp,
     handleHolePointerLeave,
@@ -136,7 +139,7 @@ export function VisualVirtualDanso({
     initialHoles: guideHoles ?? [true, false, false, false, false],
   });
 
-  // 악보 목표 음이 바뀔 때 가이드 운지 반영 (사용자가 허공/호흡 연주 중이 아닐 때)
+  // 악보 목표 음이 바뀔 때 가이드 운지 반영 (프로그램적 동기화: 소리는 절대 발생하지 않음)
   useEffect(() => {
     if (guideHoles && !config.airDansoEnabled && !manualBlow) {
       setTouchRawHoles([...guideHoles] as HoleStates);
@@ -174,34 +177,85 @@ export function VisualVirtualDanso({
     const engine = new ToneDansoEngine();
     engineRef.current = engine;
     return () => {
+      Tone.getTransport().stop();
+      Tone.getTransport().cancel(0);
       engine.dispose();
       engineRef.current = null;
+      activeNoteRef.current = null;
     };
   }, []);
 
-  // 확정 조합 + 호흡 게이트 연동 (Attack/Release + 설정 변경 시 재생 유지)
+  // 확정 조합 + 호흡/터치/허공 게이트 연동 (마운트 자동재생 차단 + 동일 음 중복 Attack 방지)
   useEffect(() => {
     const noteId = matchedNote?.id ?? null;
-    const justStartedSustaining =
-      isAudioSustaining && !prevSustainingRef.current;
-    prevSustainingRef.current = isAudioSustaining;
+    const noteKey = noteId ? `${noteId}:${yeokchwi ? 'yeok' : 'pyeong'}` : null;
+    const isExplicitTouchEvent = touchInputSeq > lastHandledTouchSeqRef.current;
 
-    if (isAudioSustaining && matchedNote) {
+    // 입력 모드 분기 명확화: 허공 모드(Air) vs 터치 모드(Touch) 동시 트리거 차단
+    if (config.airDansoEnabled) {
+      lastHandledTouchSeqRef.current = touchInputSeq;
+    }
+
+    // 1) 지속 발성(마이크 호흡, 누르고 불기, 허공 자동 발성) — 명시적 발성 상태일 때만
+    if (isAudioSustaining && noteId && noteKey) {
+      if (activeNoteRef.current === noteKey) {
+        // 동일 노트가 이미 발성 중이면 중복 triggerAttack 차단
+        return;
+      }
+
+      if (activeNoteRef.current !== null) {
+        // 다른 음으로 전환 시 이전 음을 먼저 릴리즈
+        engineRef.current?.stopHold();
+      }
+      activeNoteRef.current = noteKey;
+      const source = isMicBreathActive
+        ? 'breath-mic'
+        : config.airDansoEnabled
+          ? 'air-danso'
+          : 'manual-hold';
+      console.log('[VisualVirtualDanso] triggerAttack(hold):', {
+        source,
+        noteKey,
+        frequencyHz: activeFreq,
+      });
+
       void engineRef.current?.startHold({
         frequencyHz: activeFreq,
         breathAmount: 0.58,
         vibratoDepth: 0.16,
       });
-    } else if (!isAudioSustaining) {
-      engineRef.current?.stopHold();
+      onNoteSoundedRef.current?.(noteId, yeokchwi);
+      return;
     }
 
-    if (noteId && (noteId !== prevPlayedNoteRef.current || justStartedSustaining)) {
-      prevPlayedNoteRef.current = noteId;
-      if (isAudioSustaining) {
-        onNoteSoundedRef.current?.(noteId, yeokchwi);
-      } else if (!isMicBreathActive && config.touchEnabled && !config.airDansoEnabled) {
-        // 마이크 호흡이 꺼져 있을 때 터치 조합 안착 시 즉시 단음 미리듣기 + 판정 전달
+    // 지속 발성이 중단된 경우 activeNote 초기화 및 릴리즈
+    if (!isAudioSustaining && activeNoteRef.current !== null) {
+      engineRef.current?.stopHold();
+      activeNoteRef.current = null;
+    }
+
+    // 2) 터치 단음 발성: 사용자가 실제로 지공을 터치(touchInputSeq 증가)한 경우에만 1회 발성 (마운트/가이드 갱신 시 절대 무음)
+    if (
+      isExplicitTouchEvent &&
+      !isMicBreathActive &&
+      !config.airDansoEnabled &&
+      config.touchEnabled &&
+      !manualBlow
+    ) {
+      lastHandledTouchSeqRef.current = touchInputSeq;
+      if (noteId && noteKey) {
+        if (activeNoteRef.current === noteKey) {
+          return;
+        }
+        if (activeNoteRef.current !== null) {
+          engineRef.current?.stopHold();
+        }
+        activeNoteRef.current = noteKey;
+        console.log('[VisualVirtualDanso] triggerAttack(touch):', {
+          source: 'multi-touch',
+          noteKey,
+          frequencyHz: activeFreq,
+        });
         void engineRef.current?.playSample({
           frequencyHz: activeFreq,
           breathAmount: 0.55,
@@ -209,9 +263,11 @@ export function VisualVirtualDanso({
           durationSec: 0.65,
         });
         onNoteSoundedRef.current?.(noteId, yeokchwi);
+      } else {
+        activeNoteRef.current = null;
       }
     } else if (!noteId) {
-      prevPlayedNoteRef.current = null;
+      activeNoteRef.current = null;
     }
   }, [
     activeFreq,
@@ -219,7 +275,9 @@ export function VisualVirtualDanso({
     config.touchEnabled,
     isAudioSustaining,
     isMicBreathActive,
+    manualBlow,
     matchedNote,
+    touchInputSeq,
     yeokchwi,
   ]);
 
@@ -296,9 +354,13 @@ export function VisualVirtualDanso({
     [breathDetector, config, onConfigChange],
   );
 
-  const handleAirCoveredHolesChange = useCallback((holes: HoleStates) => {
-    setAirRawHoles([...holes] as HoleStates);
-  }, []);
+  const handleAirCoveredHolesChange = useCallback(
+    (holes: HoleStates) => {
+      if (!config.airDansoEnabled) return;
+      setAirRawHoles([...holes] as HoleStates);
+    },
+    [config.airDansoEnabled],
+  );
 
   const handleTouchCalibrationPointer = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {

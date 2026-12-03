@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import type { HoleStates } from '../types/danso';
 
 interface UseMultiTouchHolesOptions {
@@ -22,13 +22,15 @@ function buildHolesFromPointers(
 /**
  * Pointer Events(pointers Map<pointerId, holeIndex>) 기반으로
  * 태블릿/터치스크린의 다중 손가락 동시 입력과 데스크톱 마우스 클릭 토글을 모두 추적하는 공용 지공 훅.
- * 한 손가락을 떼기 전 다른 손가락이 닿아도 전체 지공 조합을 즉시 재계산합니다.
+ * - window pointerup/pointercancel 리스너를 등록·해제(removeEventListener)해 화면 밖 릴리즈 시 지공 고착 방지
+ * - programmatic setHoles(가이드 동기화)와 실제 사용자 터치 입력(userInputSeq)을 엄격히 분리
  */
 export function useMultiTouchHoles({
   initialHoles = [true, true, true, true, false],
   onHolesCommit,
 }: UseMultiTouchHolesOptions = {}) {
   const [holes, setHolesState] = useState<HoleStates>(initialHoles);
+  const [userInputSeq, setUserInputSeq] = useState(0);
   const holesRef = useRef<HoleStates>(holes);
   // pointerId -> holeIndex 마스터 포인터 맵 (멀티터치 조합 동시 추적)
   const pointersMapRef = useRef<Map<number, number>>(new Map());
@@ -37,13 +39,14 @@ export function useMultiTouchHoles({
   const onCommitRef = useRef(onHolesCommit);
   onCommitRef.current = onHolesCommit;
 
+  /** 가이드 표시 등 프로그램적 동기화 (사용자 입력 시퀀스를 증가시키지 않으므로 자동 발성되지 않음) */
   const setHoles = useCallback((nextHoles: HoleStates) => {
     mouseHolesRef.current = [...nextHoles] as HoleStates;
     holesRef.current = nextHoles;
     setHolesState(nextHoles);
   }, []);
 
-  const commitFromPointers = useCallback(() => {
+  const commitFromPointers = useCallback((fromUser = true) => {
     const nextHoles = buildHolesFromPointers(
       pointersMapRef.current,
       mouseHolesRef.current,
@@ -52,6 +55,9 @@ export function useMultiTouchHoles({
     if (changed) {
       holesRef.current = nextHoles;
       setHolesState(nextHoles);
+      if (fromUser) {
+        setUserInputSeq((s) => s + 1);
+      }
       onCommitRef.current?.(nextHoles);
     }
   }, []);
@@ -60,8 +66,27 @@ export function useMultiTouchHoles({
     mouseHolesRef.current = [...nextHoles] as HoleStates;
     holesRef.current = nextHoles;
     setHolesState(nextHoles);
+    setUserInputSeq((s) => s + 1);
     onCommitRef.current?.(nextHoles);
   }, []);
+
+  // 화면 바깥에서 손가락을 떼더라도 포인터 맵을 안전하게 정리 (cleanup에서 반드시 removeEventListener)
+  useEffect(() => {
+    const handleGlobalPointerEnd = (ev: globalThis.PointerEvent) => {
+      if (ev.pointerType === 'mouse') return;
+      if (pointersMapRef.current.has(ev.pointerId)) {
+        pointersMapRef.current.delete(ev.pointerId);
+        commitFromPointers(true);
+      }
+    };
+
+    window.addEventListener('pointerup', handleGlobalPointerEnd);
+    window.addEventListener('pointercancel', handleGlobalPointerEnd);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerEnd);
+      window.removeEventListener('pointercancel', handleGlobalPointerEnd);
+    };
+  }, [commitFromPointers]);
 
   const toggleHole = useCallback(
     (index: number) => {
@@ -93,7 +118,7 @@ export function useMultiTouchHoles({
         mouseHolesRef.current = [false, false, false, false, false];
       }
       pointersMapRef.current.set(e.pointerId, index);
-      commitFromPointers();
+      commitFromPointers(true);
     },
     [commitFromPointers, commitHoles],
   );
@@ -107,7 +132,7 @@ export function useMultiTouchHoles({
         if (!pointersMapRef.current.has(e.pointerId)) return;
       }
       pointersMapRef.current.delete(e.pointerId);
-      commitFromPointers();
+      commitFromPointers(true);
     },
     [commitFromPointers],
   );
@@ -132,6 +157,7 @@ export function useMultiTouchHoles({
   return {
     holes,
     setHoles,
+    userInputSeq,
     lastTouchAtRef,
     activePointerCount: pointersMapRef.current.size,
     toggleHole,

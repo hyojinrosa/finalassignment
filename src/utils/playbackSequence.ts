@@ -1,6 +1,5 @@
 import {
   getCellTokens,
-  type CellRectMetadata,
   type JeongganCell,
   type JeongganToken,
 } from '../constants/dansoScores';
@@ -9,17 +8,22 @@ import type { DansoScoreYulmyeong } from '../types/danso';
 export type PlaybackOrderMode = 'visualRowMajor' | 'dataDriven';
 export type SubdivisionPolicy = 'data-first' | 'visual-top-to-bottom';
 
+export interface ScoreGridLayoutMeta {
+  layoutMode?: 'column-rtl' | 'grid-ltr';
+  columnRows?: number;
+  columnsPerRow?: number;
+  beatsPerMeasure?: number;
+}
+
 export interface ComputePlaybackSequenceOptions {
-  /** 정렬 방식: 기본은 시각적 행 우선(왼쪽->오른쪽, 위->아래) */
+  /** 정렬 방식: 기본은 데이터 인덱스 기반 세로 열 우선(Column-Major: col 0..max -> row 0..max) */
   mode?: PlaybackOrderMode;
-  /** 행 군집화 임계값 비율 = rowHeightEstimate * rowThresholdRatio */
-  rowThresholdRatio?: number;
   /** 셀 내부 분할음 순서 결정 정책 */
   subdivisionPolicy?: SubdivisionPolicy;
   /** 시뮬레이션 로그용 BPM (기본 80) */
   bpm?: number;
-  /** 반응형 추정 행 수 (DOM 높이가 없을 때 폴백 추정용) */
-  estimatedRows?: number;
+  /** 악보의 데이터 격자 구조 메타데이터 */
+  layoutMeta?: ScoreGridLayoutMeta;
 }
 
 export interface NormalizedNoteEvent {
@@ -37,8 +41,7 @@ export interface PlaybackSequenceStep {
   seqIndex: number;
   cellIndex: number;
   cellId: string;
-  relX: number;
-  relY: number;
+  columnIndex: number;
   rowIndex: number;
   cell: JeongganCell;
   notes: NormalizedNoteEvent[];
@@ -50,6 +53,8 @@ export interface SimulationLogEntry {
   index: number;
   cellId: string;
   cellIndex: number;
+  row: number;
+  col: number;
   notes: Array<DansoScoreYulmyeong | '-' | '△'>;
   startTimeMs: number;
   durationMs: number;
@@ -80,37 +85,17 @@ export interface SequenceVerificationReport {
   }>;
 }
 
-function median(values: number[]): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0
-    ? (sorted[mid - 1] + sorted[mid]) / 2
-    : sorted[mid];
-}
-
-function getValidRect(el: Element | null | undefined): CellRectMetadata | null {
-  if (!el || typeof el.getBoundingClientRect !== 'function') return null;
-  const r = el.getBoundingClientRect();
-  if (r.width <= 0 || r.height <= 0) return null;
-  return { left: r.left, top: r.top, width: r.width, height: r.height };
-}
-
 /**
  * 셀 내부 음표 목록을 표준 NormalizedNoteEvent[] 로 변환합니다.
- * - simultaneous === true -> 동시음(화음)
- * - simultaneous === false && length > 1 -> 순차 분할음(위->아래 또는 subIndex 순)
- * - '-' -> 직전 음 연장(tie: true), '△'/빈 셀 -> 쉼표(isRest: true)
  */
 export function normalizeCellNotes(
   cell: JeongganCell,
-  domElement?: Element | null,
-  subdivisionPolicy: SubdivisionPolicy = 'data-first',
 ): NormalizedNoteEvent[] {
   const cellUnits = cell.duration > 0 ? cell.duration : 1;
 
   if (cell.notes && cell.notes.length > 0) {
-    const isSim = cell.simultaneous === true || cell.notes.some((n) => n.simultaneous);
+    const isSim =
+      cell.simultaneous === true || cell.notes.some((n) => n.simultaneous);
     const ordered = [...cell.notes].sort(
       (a, b) => (a.subIndex ?? 0) - (b.subIndex ?? 0),
     );
@@ -128,27 +113,7 @@ export function normalizeCellNotes(
     }));
   }
 
-  // DOM 기반 상->하 분할 순서를 우선 적용해야 하는 경우 sub-note 요소 좌표 확인
-  let tokens: JeongganToken[] = getCellTokens(cell);
-  if (subdivisionPolicy === 'visual-top-to-bottom' && domElement) {
-    const subEls = Array.from(
-      domElement.querySelectorAll<HTMLElement>('[data-sub-token]'),
-    );
-    if (subEls.length > 1) {
-      const sortedSubEls = [...subEls].sort((a, b) => {
-        const ra = a.getBoundingClientRect();
-        const rb = b.getBoundingClientRect();
-        return ra.top - rb.top || ra.left - rb.left;
-      });
-      const domTokens = sortedSubEls
-        .map((el) => el.dataset.subToken as JeongganToken | undefined)
-        .filter((t): t is JeongganToken => Boolean(t));
-      if (domTokens.length === tokens.length) {
-        tokens = domTokens;
-      }
-    }
-  }
-
+  const tokens: JeongganToken[] = getCellTokens(cell);
   if (tokens.length === 0) {
     return [
       {
@@ -165,12 +130,9 @@ export function normalizeCellNotes(
   }
 
   const slotUnits = cellUnits / tokens.length;
-  const events: NormalizedNoteEvent[] = [];
-
-  for (let i = 0; i < tokens.length; i += 1) {
-    const token = tokens[i];
+  return tokens.map((token, i) => {
     if (token === '△') {
-      events.push({
+      return {
         pitch: null,
         durationUnits: slotUnits,
         tie: false,
@@ -179,9 +141,10 @@ export function normalizeCellNotes(
         isRest: true,
         startTokenIndex: i,
         endTokenIndex: i,
-      });
-    } else if (token === '-') {
-      events.push({
+      };
+    }
+    if (token === '-') {
+      return {
         pitch: null,
         durationUnits: slotUnits,
         tie: true,
@@ -190,167 +153,134 @@ export function normalizeCellNotes(
         isRest: false,
         startTokenIndex: i,
         endTokenIndex: i,
-      });
-    } else {
-      events.push({
-        pitch: token,
-        durationUnits: slotUnits,
-        tie: false,
-        subIndex: i,
-        simultaneous: Boolean(cell.simultaneous),
-        isRest: false,
-        startTokenIndex: i,
-        endTokenIndex: i,
-      });
+      };
     }
-  }
-
-  return events;
-}
-
-interface PositionedCellItem {
-  cellIndex: number;
-  cellId: string;
-  cell: JeongganCell;
-  domEl: Element | null;
-  relX: number;
-  relY: number;
-  relHeight: number;
+    return {
+      pitch: token,
+      durationUnits: slotUnits,
+      tie: false,
+      subIndex: i,
+      simultaneous: Boolean(cell.simultaneous),
+      isRest: false,
+      startTokenIndex: i,
+      endTokenIndex: i,
+    };
+  });
 }
 
 /**
- * y좌표 오름차순 정렬된 셀들을 threshold 이내 인접 거리 기준으로 행 군집화합니다.
+ * 악보 JSON 데이터의 격자 구조(layoutMode, columnRows, columnsPerRow) 또는
+ * 셀 자체 row/col 인덱스를 기반으로 (row, col) 좌표를 결정합니다.
  */
-function clusterByY(
-  items: PositionedCellItem[],
-  threshold: number,
-): Array<{ anchorY: number; cells: PositionedCellItem[] }> {
-  if (items.length === 0) return [];
-  const sortedByY = [...items].sort((a, b) => a.relY - b.relY);
-  const rows: Array<{ anchorY: number; cells: PositionedCellItem[] }> = [];
-
-  for (const item of sortedByY) {
-    const currentRow = rows[rows.length - 1];
-    if (currentRow && Math.abs(item.relY - currentRow.anchorY) <= threshold) {
-      currentRow.cells.push(item);
-      // 군집 중심 y 갱신
-      const sumY = currentRow.cells.reduce((acc, c) => acc + c.relY, 0);
-      currentRow.anchorY = sumY / currentRow.cells.length;
-    } else {
-      rows.push({ anchorY: item.relY, cells: [item] });
-    }
+function resolveCellGridCoords(
+  cell: JeongganCell,
+  idx: number,
+  meta?: ScoreGridLayoutMeta,
+): { row: number; col: number } {
+  if (typeof cell.row === 'number' && typeof cell.col === 'number') {
+    return { row: cell.row, col: cell.col };
   }
 
-  rows.sort((a, b) => a.anchorY - b.anchorY);
-  for (const row of rows) {
-    row.cells.sort((a, b) => a.relX - b.relX || a.cellIndex - b.cellIndex);
+  const cols = Math.max(1, meta?.columnsPerRow ?? 4);
+  if (meta?.layoutMode === 'grid-ltr') {
+    return {
+      row: Math.floor(idx / cols),
+      col: idx % cols,
+    };
   }
-  return rows;
+
+  // 전통 정간보 단(band) 구조: 각 단은 columnRows x columnsPerRow, 단 내부 열은 우->좌(col 0=맨 왼쪽 열)
+  const columnRows = Math.max(1, meta?.columnRows ?? meta?.beatsPerMeasure ?? 3);
+  const bandSize = columnRows * cols;
+  const bandIdx = Math.floor(idx / bandSize);
+  const inBandIdx = idx % bandSize;
+  const colInBand = Math.floor(inBandIdx / columnRows);
+  const rowInBand = inBandIdx % columnRows;
+
+  return {
+    row: bandIdx * columnRows + rowInBand,
+    col: cols - 1 - colInBand,
+  };
 }
 
 /**
- * ScoreViewer 컨테이너 내부의 정간 셀 위치(DOM 또는 rect 메타데이터)를 기반으로
- * 시각적 행 우선(왼쪽->오른쪽, 위->아래) 또는 데이터 순(dataDriven) 재생 시퀀스를 계산합니다.
+ * DOM 좌표(getBoundingClientRect) 추론을 완전히 제거하고,
+ * 악보 데이터의 (row, col) 인덱스를 바깥 루프 col(왼쪽->오른쪽), 안쪽 루프 row(위->아래)로
+ * 순회해 Column-Major 재생 시퀀스를 추출합니다.
  */
 export function computePlaybackSequence(
-  containerElement: HTMLElement | { getBoundingClientRect: () => CellRectMetadata } | null,
+  scoreMetaOrUnused: ScoreGridLayoutMeta | null | undefined,
   cellsData: readonly JeongganCell[],
   options: ComputePlaybackSequenceOptions = {},
 ): PlaybackSequenceResult {
   const {
     mode = 'visualRowMajor',
-    rowThresholdRatio = 0.6,
-    subdivisionPolicy = 'data-first',
     bpm = 80,
-    estimatedRows = 4,
+    layoutMeta = scoreMetaOrUnused ?? undefined,
   } = options;
 
-  const containerRect =
-    containerElement && typeof containerElement.getBoundingClientRect === 'function'
-      ? containerElement.getBoundingClientRect()
-      : null;
+  let orderedItems: Array<{
+    cellIndex: number;
+    cellId: string;
+    cell: JeongganCell;
+    columnIndex: number;
+    rowIndex: number;
+  }> = [];
 
-  // DOM 셀 매핑 (containerElement 가 실제 DOM Element 인 경우 .gangan-cell 수집)
-  const domByCellIndex = new Map<number, Element>();
-  if (
-    containerElement &&
-    'querySelectorAll' in containerElement &&
-    typeof containerElement.querySelectorAll === 'function'
-  ) {
-    const domNodes = Array.from(
-      containerElement.querySelectorAll('.gangan-cell, .jeonggan'),
-    );
-    domNodes.forEach((el, domIdx) => {
-      const attrIdx = (el as HTMLElement).dataset?.cellIndex;
-      const cellIdx =
-        attrIdx !== undefined && !Number.isNaN(Number(attrIdx))
-          ? Number(attrIdx)
-          : domIdx;
-      if (!domByCellIndex.has(cellIdx)) {
-        domByCellIndex.set(cellIdx, el);
-      }
-    });
-  }
-
-  const hasValidContainer =
-    containerRect !== null && containerRect.width > 0 && containerRect.height > 0;
-
-  const positioned: PositionedCellItem[] = cellsData.map((cell, idx) => {
-    const domEl = domByCellIndex.get(idx) ?? null;
-    const rect = getValidRect(domEl) ?? cell.rect ?? null;
-
-    let relX = idx;
-    let relY = 0;
-    let relHeight = 1 / Math.max(1, estimatedRows);
-
-    if (rect) {
-      const baseLeft = hasValidContainer ? containerRect.left : 0;
-      const baseTop = hasValidContainer ? containerRect.top : 0;
-      const baseWidth = hasValidContainer ? containerRect.width : 1000;
-      const baseHeight = hasValidContainer ? containerRect.height : 1000;
-
-      const centerX = rect.left + rect.width / 2;
-      const centerY = rect.top + rect.height / 2;
-      relX = (centerX - baseLeft) / Math.max(1, baseWidth);
-      relY = (centerY - baseTop) / Math.max(1, baseHeight);
-      relHeight = rect.height / Math.max(1, baseHeight);
-    }
-
-    return {
-      cellIndex: idx,
-      cellId: cell.id ?? `cell-${idx}`,
-      cell,
-      domEl,
-      relX,
-      relY,
-      relHeight,
-    };
-  });
-
-  const hasCoordinateData = positioned.some(
-    (item) => getValidRect(item.domEl) !== null || Boolean(item.cell.rect),
-  );
-
-  let orderedItems: Array<PositionedCellItem & { rowIndex: number }>;
-
-  if (mode === 'visualRowMajor' && hasCoordinateData) {
-    const rowHeightEstimate =
-      median(positioned.map((p) => p.relHeight).filter((h) => h > 0)) ||
-      1 / Math.max(1, estimatedRows);
-    const threshold = Math.max(0.005, rowHeightEstimate * rowThresholdRatio);
-    const rows = clusterByY(positioned, threshold);
-
-    orderedItems = [];
-    rows.forEach((row, rIdx) => {
-      for (const item of row.cells) {
-        orderedItems.push({ ...item, rowIndex: rIdx });
-      }
+  if (mode === 'dataDriven') {
+    cellsData.forEach((cell, idx) => {
+      if (cell.empty) return;
+      const { row, col } = resolveCellGridCoords(cell, idx, layoutMeta);
+      orderedItems.push({
+        cellIndex: idx,
+        cellId: cell.id ?? `cell-${idx}`,
+        cell,
+        columnIndex: col,
+        rowIndex: row,
+      });
     });
   } else {
-    orderedItems = positioned.map((item) => ({
-      ...item,
-      rowIndex: 0,
-    }));
+    // 1) 데이터 (row, col) 격자 맵 구성 (특별 우측 독립 열 등 임의 maxCol/maxRow 모두 수용)
+    const gridMap = new Map<string, { cell: JeongganCell; cellIndex: number }>();
+    let maxRow = -1;
+    let maxCol = -1;
+
+    cellsData.forEach((cell, idx) => {
+      if (cell.empty) return;
+      const { row, col } = resolveCellGridCoords(cell, idx, layoutMeta);
+      if (row < 0 || col < 0) return;
+
+      let key = `${row}:${col}`;
+      // 동일 (row, col) 충돌 시 데이터가 덮어쓰이지 않도록 다음 사용 가능 행으로 안전 배치
+      let resolvedRow = row;
+      while (gridMap.has(key)) {
+        resolvedRow += 1;
+        key = `${resolvedRow}:${col}`;
+      }
+
+      gridMap.set(key, { cell, cellIndex: idx });
+      if (resolvedRow > maxRow) maxRow = resolvedRow;
+      if (col > maxCol) maxCol = col;
+    });
+
+    // 2) 완전한 세로 열 우선(Column-Major) 중첩 루프
+    // 바깥 루프: col 0 -> maxCol (왼쪽 열 -> 오른쪽 열)
+    // 안쪽 루프: row 0 -> maxRow (위 행 -> 아래 행 끝까지, 이후 다음 우측 열 맨 위로 점프)
+    orderedItems = [];
+    for (let col = 0; col <= maxCol; col += 1) {
+      for (let row = 0; row <= maxRow; row += 1) {
+        const entry = gridMap.get(`${row}:${col}`);
+        if (entry && !entry.cell.empty) {
+          orderedItems.push({
+            cellIndex: entry.cellIndex,
+            cellId: entry.cell.id ?? `cell-${entry.cellIndex}`,
+            cell: entry.cell,
+            columnIndex: col,
+            rowIndex: row,
+          });
+        }
+      }
+    }
   }
 
   const msPerBeat = 60000 / Math.max(20, bpm);
@@ -362,18 +292,13 @@ export function computePlaybackSequence(
     const startTimeMs = Math.round(cursorMs);
     cursorMs += durationMs;
 
-    const notes = normalizeCellNotes(
-      item.cell,
-      item.domEl,
-      subdivisionPolicy,
-    );
+    const notes = normalizeCellNotes(item.cell);
 
     return {
       seqIndex,
       cellIndex: item.cellIndex,
       cellId: item.cellId,
-      relX: Number(item.relX.toFixed(4)),
-      relY: Number(item.relY.toFixed(4)),
+      columnIndex: item.columnIndex,
       rowIndex: item.rowIndex,
       cell: item.cell,
       notes,
@@ -387,6 +312,8 @@ export function computePlaybackSequence(
     index: step.seqIndex,
     cellId: step.cellId,
     cellIndex: step.cellIndex,
+    row: step.rowIndex,
+    col: step.columnIndex,
     notes: step.notes.map((n) => (n.isRest ? '△' : n.tie ? '-' : n.pitch ?? '-')),
     startTimeMs: step.startTimeMs,
     durationMs: step.durationMs,

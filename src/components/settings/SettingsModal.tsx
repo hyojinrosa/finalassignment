@@ -138,7 +138,7 @@ export function SettingsModal({
                       : 'text-sky-800/70 hover:text-sky-950'
                   }`}
                 >
-                  화면 읽기 순서 (기본)
+                  세로 열 우선 (기본)
                 </button>
                 <button
                   type="button"

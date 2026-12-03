@@ -23,6 +23,12 @@ export interface CellNoteInput {
 export interface JeongganCell {
   /** 선택적 고유 셀 식별자 */
   id?: string;
+  /** 데이터 기반 2차원 격자 행 인덱스 (0-based) */
+  row?: number;
+  /** 데이터 기반 2차원 격자 열 인덱스 (0-based, 왼쪽->오른쪽) */
+  col?: number;
+  /** true이면 빈 칸으로 간주하여 재생 시퀀스에서 제외 */
+  empty?: boolean;
   /** 해당 칸의 대표 연주 율명 (빈 붙임표·쉼표 칸은 null) */
   note: DansoScoreYulmyeong | null;
   /** 한 칸 안에 위아래로 들어가는 율명/붙임(-)/쉼표(△) 목록 */
