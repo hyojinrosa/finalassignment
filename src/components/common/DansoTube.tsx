@@ -1,4 +1,4 @@
-import { useMemo, type PointerEvent, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { DANSO_HOLE_LABELS } from '../../constants/dansoNotes';
 import { scaleHolePositions } from '../../constants/handSize';
 import type { HoleStates } from '../../types/danso';
@@ -32,25 +32,12 @@ interface DansoTubeProps {
   /** 손 크기 맞춤 지공 간격 배율 (작은 손 0.7 / 기본 1.0 / 큰 손 1.15) */
   handSizeScale?: number;
   onToggleHole?: (index: number) => void;
-  onHolePointerDown?: (
-    index: number,
-    e: PointerEvent<HTMLButtonElement>,
-  ) => void;
-  onHolePointerUp?: (
-    index: number,
-    e: PointerEvent<HTMLButtonElement>,
-  ) => void;
-  onHolePointerLeave?: (
-    index: number,
-    e: PointerEvent<HTMLButtonElement>,
-  ) => void;
   /** 추가 오버레이(예: 해부도 핫스팟 버튼) */
   children?: ReactNode;
 }
 
 /**
  * 3D 대나무 질감, U자형 입체 취구, 3단 마디, 5지공(+선택적 칠성공)을 공유 렌더링하는 공용 단소 그래픽.
- * Pointer Events 멀티터치 및 touch-action: none, zoom(vh 반응형) 크기를 지원합니다.
  */
 export function DansoTube({
   holes,
@@ -63,9 +50,6 @@ export function DansoTube({
   holePositions = DEFAULT_DANSO_POSITIONS,
   handSizeScale = 1,
   onToggleHole,
-  onHolePointerDown,
-  onHolePointerUp,
-  onHolePointerLeave,
   children,
 }: DansoTubeProps) {
   const scaledHolePositions = useMemo(
@@ -75,9 +59,7 @@ export function DansoTube({
   const isSmall = size === 'sm';
   const isZoom = size === 'zoom';
   const nodePositions = isSmall ? [28, 58, 88] : [26, 55.5, 86];
-  const isInteractive = Boolean(
-    onToggleHole || onHolePointerDown || onHolePointerUp,
-  );
+  const isInteractive = Boolean(onToggleHole);
 
   const bodySizeClass = isSmall
     ? 'h-64 w-11 rounded-t-lg rounded-b-2xl shadow-[inset_2px_0_5px_rgba(255,251,230,0.5),inset_-4px_0_8px_rgba(69,39,8,0.4)]'
@@ -193,37 +175,12 @@ export function DansoTube({
                 type="button"
                 aria-label={hole.label}
                 style={{
-                  touchAction: 'none',
                   padding: hole.hitboxRadiusPercent
                     ? `${Math.max(2, Math.min(8, Math.round(hole.hitboxRadiusPercent * 1.4)))}px`
                     : undefined,
                 }}
-                onPointerDown={
-                  onHolePointerDown
-                    ? (e) => onHolePointerDown(hole.index, e)
-                    : undefined
-                }
-                onPointerUp={
-                  onHolePointerUp
-                    ? (e) => onHolePointerUp(hole.index, e)
-                    : undefined
-                }
-                onPointerCancel={
-                  onHolePointerUp
-                    ? (e) => onHolePointerUp(hole.index, e)
-                    : undefined
-                }
-                onPointerLeave={
-                  onHolePointerLeave
-                    ? (e) => onHolePointerLeave(hole.index, e)
-                    : undefined
-                }
-                onClick={
-                  !onHolePointerDown && onToggleHole
-                    ? () => onToggleHole(hole.index)
-                    : undefined
-                }
-                className="flex items-center justify-center rounded-full touch-none select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                onClick={onToggleHole ? () => onToggleHole(hole.index) : undefined}
+                className="flex items-center justify-center rounded-full select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 <span className={`block ${holeAppearance}`} />
               </button>

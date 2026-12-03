@@ -22,7 +22,20 @@ import {
 } from '../../constants/jangdanPresets';
 import { FolkTransportEngine } from '../../utils/folkBgmPlayer';
 import { JangdanAudioEngine } from '../../utils/jangdanEngine';
+import {
+  BEAT_ONLY_DURATION_SEC,
+  DEFAULT_FALLBACK_DURATION_SEC,
+  FADE_OUT_DURATION_MS,
+  NOTE_SPAWN_CUTOFF_MS,
+  computeStagePlayDurationSec,
+  formatTimeMMSS,
+} from '../../utils/rhythmStageTimer';
 import { FullscreenButton } from '../common/FullscreenButton';
+import {
+  JangguDrumPad,
+  type JangguRipple,
+  type JangguSide,
+} from '../rhythm/JangguDrumPad';
 import {
   RhythmReportModal,
   type NoteOutcome,
@@ -42,7 +55,7 @@ interface FallingBeatNote {
   id: number;
   stroke: ActiveStroke;
   gueum: string;
-  trackIndex: number; // 0: 덩, 1: 쿵, 2: 따
+  trackIndex: number; // 0: 쿵, 1: 덩, 2: 따
   measureIndex: number;
   spawnTimeMs: number;
   targetTimeMs: number;
@@ -60,35 +73,37 @@ interface BurstParticle {
   colorClass: string;
 }
 
+const TRACK_INDEX_KUNG = 0;
+const TRACK_INDEX_DEONG = 1;
+const TRACK_INDEX_TTA = 2;
+
 const STROKE_TRACKS: Array<{
   stroke: ActiveStroke;
   role: string;
   keyHint: string;
   noteClass: string;
-  ringClass: string;
 }> = [
   {
-    stroke: '덩',
-    role: '합장단 (양손)',
-    keyHint: '1 / A',
-    noteClass: 'border-amber-300 bg-amber-500 text-white',
-    ringClass: 'border-amber-400 hover:bg-amber-500/20',
+    stroke: '쿵',
+    role: '궁편 (왼쪽)',
+    keyHint: 'F',
+    noteClass: 'border-sky-300 bg-sky-500 text-white',
   },
   {
-    stroke: '쿵',
-    role: '궁편 (왼손)',
-    keyHint: '2 / S',
-    noteClass: 'border-sky-300 bg-sky-500 text-white',
-    ringClass: 'border-sky-400 hover:bg-sky-500/20',
+    stroke: '덩',
+    role: '합장단 (양손 동시)',
+    keyHint: 'F + J 동시',
+    noteClass: 'border-amber-300 bg-amber-500 text-white',
   },
   {
     stroke: '따',
-    role: '채편 (오른손)',
-    keyHint: '3 / D',
+    role: '채편 (오른쪽)',
+    keyHint: 'J',
     noteClass: 'border-emerald-300 bg-emerald-500 text-white',
-    ringClass: 'border-emerald-400 hover:bg-emerald-500/20',
   },
 ];
+
+const CHORD_WINDOW_MS = 120;
 
 const CHUIMSAE_PHRASES = [
   '얼쑤!',
@@ -127,10 +142,17 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     'idle' | 'loading' | 'playing' | 'paused' | 'error'
   >('idle');
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [stageDurationSec, setStageDurationSec] = useState<number>(
+    DEFAULT_FALLBACK_DURATION_SEC,
+  );
+  const [isTimeLimited, setIsTimeLimited] = useState(false);
+  const [isFadingOut, setIsFadingOut] = useState(false);
   const [scorePoints, setScorePoints] = useState(0);
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
-  const [pressedTrack, setPressedTrack] = useState<number | null>(null);
+  const [leftPressed, setLeftPressed] = useState(false);
+  const [rightPressed, setRightPressed] = useState(false);
+  const [drumRipples, setDrumRipples] = useState<JangguRipple[]>([]);
   const [judgement, setJudgement] = useState<{
     text: string;
     tone: 'neutral' | 'perfect' | 'good' | 'miss';
@@ -152,6 +174,18 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   const notesRef = useRef<FallingBeatNote[]>([]);
   const outcomesRef = useRef<NoteOutcome[]>([]);
   const particleIdRef = useRef(0);
+  const rippleIdRef = useRef(0);
+  const noteIdCounterRef = useRef(1);
+  const nextSpawnMeasureRef = useRef(0);
+  const stageDurationMsRef = useRef(DEFAULT_FALLBACK_DURATION_SEC * 1000);
+  const durationResolvedRef = useRef(false);
+  const fadeStartedRef = useRef(false);
+  const pendingTapRef = useRef<{
+    side: JangguSide;
+    pressedAt: number;
+    transportMs: number;
+    timerId: number;
+  } | null>(null);
   const chuimsaeTimerRef = useRef<number | null>(null);
   const chuimsaeCountRef = useRef(0);
   const sfxVolumeRef = useRef(sfxVolume);
@@ -181,7 +215,6 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       extractYouTubeVideoId(selectedJangdan.folkSong?.youtubeUrl),
     [selectedJangdan.folkSong],
   );
-  const measuresPerRound = useBgmForRound ? 8 : 4;
 
   useEffect(() => {
     const jangdan = new JangdanAudioEngine();
@@ -195,6 +228,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       }
       if (chuimsaeTimerRef.current !== null) {
         window.clearTimeout(chuimsaeTimerRef.current);
+      }
+      if (pendingTapRef.current !== null) {
+        window.clearTimeout(pendingTapRef.current.timerId);
+        pendingTapRef.current = null;
       }
       youtubePlayerRef.current?.stop();
       transportEngine.dispose();
@@ -260,54 +297,111 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
   );
 
   /**
-   * 선택한 장단의 구음(덩, 쿵, 따) 패턴을 Tone.Transport 시간축과 일치하는 3트랙 노트로 생성합니다.
+   * 현재 음원 길이(또는 2분 제한)와 Tone.Transport 진행 시점에 맞춰
+   * 선택한 장단의 구음(덩, 쿵, 따/기덕) 노트를 끊임없이 반복 생성(Loop)합니다.
+   * - 종료 직전(NOTE_SPAWN_CUTOFF_MS) 이후의 노트는 생성하지 않아 남은 노트를 깔끔히 처리하고 종료합니다.
    */
-  const buildJangdanSchedule = useCallback(() => {
-    const stepMs =
-      ((60 / bpm) * 1000) / selectedJangdan.subdivisionsPerBeat;
-    const firstBeatTimeMs = LEAD_IN_SEC * 1000;
-    const scheduled: FallingBeatNote[] = [];
-    let noteCounter = 1;
-    let globalStep = 0;
+  const spawnMeasuresUpTo = useCallback(
+    (currentTransportMs: number): boolean => {
+      const stepMs =
+        ((60 / bpm) * 1000) / selectedJangdan.subdivisionsPerBeat;
+      const measureSteps = selectedJangdan.pattern.length;
+      const measureDurationMs = measureSteps * stepMs;
+      const firstBeatTimeMs = LEAD_IN_SEC * 1000;
+      const cutoffMs = Math.max(
+        firstBeatTimeMs + stepMs,
+        stageDurationMsRef.current - NOTE_SPAWN_CUTOFF_MS,
+      );
+      const spawnHorizonMs = Math.min(
+        currentTransportMs + TRAVEL_TIME_MS + 1800,
+        cutoffMs,
+      );
 
-    for (let measure = 0; measure < measuresPerRound; measure += 1) {
-      selectedJangdan.groups.forEach((group, groupIdx) => {
-        group.steps.forEach((step) => {
-          if (step.stroke) {
-            const trackIndex = STROKE_TRACKS.findIndex(
-              (t) => t.stroke === step.stroke,
-            );
-            const targetTimeMs = firstBeatTimeMs + globalStep * stepMs;
-            scheduled.push({
-              id: noteCounter,
-              stroke: step.stroke,
-              gueum: step.gueum ?? step.stroke,
-              trackIndex,
-              measureIndex: measure,
-              spawnTimeMs: targetTimeMs - TRAVEL_TIME_MS,
-              targetTimeMs,
-              groupIndex: groupIdx,
-              status: 'pending',
-            });
-            noteCounter += 1;
-          }
-          globalStep += 1;
+      let added = false;
+      while (
+        firstBeatTimeMs + nextSpawnMeasureRef.current * measureDurationMs <=
+        spawnHorizonMs
+      ) {
+        const measureIdx = nextSpawnMeasureRef.current;
+        let stepInMeasure = 0;
+
+        selectedJangdan.groups.forEach((group, groupIdx) => {
+          group.steps.forEach((step) => {
+            if (step.stroke) {
+              const targetTimeMs =
+                firstBeatTimeMs +
+                (measureIdx * measureSteps + stepInMeasure) * stepMs;
+              if (targetTimeMs <= cutoffMs) {
+                const trackIndex = STROKE_TRACKS.findIndex(
+                  (t) => t.stroke === step.stroke,
+                );
+                notesRef.current.push({
+                  id: noteIdCounterRef.current,
+                  stroke: step.stroke,
+                  gueum: step.gueum ?? step.stroke,
+                  trackIndex,
+                  measureIndex: measureIdx,
+                  spawnTimeMs: targetTimeMs - TRAVEL_TIME_MS,
+                  targetTimeMs,
+                  groupIndex: groupIdx,
+                  status: 'pending',
+                });
+                noteIdCounterRef.current += 1;
+                added = true;
+              }
+            }
+            stepInMeasure += 1;
+          });
         });
-      });
-    }
 
-    return scheduled;
-  }, [bpm, measuresPerRound, selectedJangdan]);
+        nextSpawnMeasureRef.current += 1;
+      }
+
+      return added;
+    },
+    [bpm, selectedJangdan],
+  );
+
+  const handleDurationDetected = useCallback((rawDurationSec: number) => {
+    if (!useBgmForRound || rawDurationSec <= 0) return;
+    const resolution = computeStagePlayDurationSec(rawDurationSec);
+    durationResolvedRef.current = true;
+    stageDurationMsRef.current = resolution.stageDurationSec * 1000;
+    setStageDurationSec(resolution.stageDurationSec);
+    setIsTimeLimited(resolution.isTimeLimited);
+
+    // 음원 길이가 초기 추정보다 짧아진 경우, 아직 낙하 시작 전인 컷오프 이후 미래 노트 정리
+    const currentMs =
+      transportEngineRef.current?.getTransportElapsedMs() ?? 0;
+    const cutoffMs = stageDurationMsRef.current - NOTE_SPAWN_CUTOFF_MS;
+    const prevLen = notesRef.current.length;
+    notesRef.current = notesRef.current.filter(
+      (n) =>
+        n.status !== 'pending' ||
+        n.targetTimeMs <= cutoffMs ||
+        n.spawnTimeMs <= currentMs,
+    );
+    if (notesRef.current.length !== prevLen) {
+      setNotes([...notesRef.current]);
+    }
+  }, [useBgmForRound]);
 
   const stopGame = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+    if (pendingTapRef.current !== null) {
+      window.clearTimeout(pendingTapRef.current.timerId);
+      pendingTapRef.current = null;
+    }
     youtubePlayerRef.current?.stop();
     transportEngineRef.current?.stopSession();
+    fadeStartedRef.current = false;
+    durationResolvedRef.current = false;
     setIsPlaying(false);
     setIsPaused(false);
+    setIsFadingOut(false);
     setIsStartingAudio(false);
     setActiveStepIdx(-1);
     setElapsedMs(0);
@@ -318,6 +412,10 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
+    }
+    if (pendingTapRef.current !== null) {
+      window.clearTimeout(pendingTapRef.current.timerId);
+      pendingTapRef.current = null;
     }
     transportEngineRef.current?.pauseSession();
     youtubePlayerRef.current?.pause();
@@ -360,9 +458,9 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
           setShakeKey((prev) => prev + 1);
           spawnParticles(50, 18, 'text-amber-300', 8, 'star');
         } else if (step.intensity === 'medium') {
-          spawnParticles(50, 18, 'bg-sky-400', 5, 'spark');
+          spawnParticles(16.67, 18, 'bg-sky-400', 5, 'spark');
         } else {
-          spawnParticles(83, 18, 'bg-emerald-400', 5, 'spark');
+          spawnParticles(83.33, 18, 'bg-emerald-400', 5, 'spark');
         }
       }
     },
@@ -374,10 +472,25 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     setIsStartingAudio(true);
 
     try {
-      const scheduled = buildJangdanSchedule();
-      notesRef.current = scheduled;
+      const initialDurationSec = useBgmForRound
+        ? DEFAULT_FALLBACK_DURATION_SEC
+        : BEAT_ONLY_DURATION_SEC;
+
+      notesRef.current = [];
       outcomesRef.current = [];
-      setNotes(scheduled);
+      noteIdCounterRef.current = 1;
+      nextSpawnMeasureRef.current = 0;
+      durationResolvedRef.current = false;
+      fadeStartedRef.current = false;
+      stageDurationMsRef.current = initialDurationSec * 1000;
+
+      setStageDurationSec(initialDurationSec);
+      setIsTimeLimited(false);
+      setIsFadingOut(false);
+
+      // 초기 리드인 구간 노트 선행 생성
+      spawnMeasuresUpTo(0);
+      setNotes([...notesRef.current]);
       setOutcomes([]);
       setIsReportOpen(false);
       setScorePoints(0);
@@ -411,6 +524,14 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         onStepTick: handleStepTick,
       });
 
+      // 재생 직후 이미 메타데이터가 캐시된 경우 getDuration() 즉시 반영
+      if (useYouTubeStream) {
+        const cachedDur = youtubePlayerRef.current?.getDuration() ?? 0;
+        if (cachedDur > 0) {
+          handleDurationDetected(cachedDur);
+        }
+      }
+
       setIsPlaying(true);
     } finally {
       setIsStartingAudio(false);
@@ -419,10 +540,11 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     activeYoutubeVideoId,
     bgmVolume,
     bpm,
-    buildJangdanSchedule,
+    handleDurationDetected,
     handleStepTick,
     isStartingAudio,
     selectedJangdan,
+    spawnMeasuresUpTo,
     useBgmForRound,
   ]);
 
@@ -445,15 +567,32 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
     setScreen('select');
   }, [resetGame]);
 
+  const emitDrumRipple = useCallback(
+    (side: JangguSide, kind: 'kung' | 'tta' | 'deong') => {
+      rippleIdRef.current += 1;
+      const id = rippleIdRef.current;
+      setDrumRipples((prev) => [...prev.slice(-8), { id, side, kind }]);
+      window.setTimeout(() => {
+        setDrumRipples((prev) => prev.filter((r) => r.id !== id));
+      }, 460);
+    },
+    [],
+  );
+
+  const flashDrumSide = useCallback((side: JangguSide) => {
+    if (side === 'left') {
+      setLeftPressed(true);
+      window.setTimeout(() => setLeftPressed(false), 120);
+    } else {
+      setRightPressed(true);
+      window.setTimeout(() => setRightPressed(false), 120);
+    }
+  }, []);
+
   const triggerTrackHit = useCallback(
-    (trackIndex: number) => {
+    (trackIndex: number, capturedTransportMs?: number) => {
       const trackInfo = STROKE_TRACKS[trackIndex];
       if (!trackInfo) return;
-
-      setPressedTrack(trackIndex);
-      window.setTimeout(() => {
-        setPressedTrack((curr) => (curr === trackIndex ? null : curr));
-      }, 130);
 
       if (sfxVolumeRef.current > 0.01) {
         jangdanAudioRef.current?.playStroke(
@@ -465,7 +604,9 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       if (!isPlaying || isPaused) return;
 
       const currentTransportMs =
-        transportEngineRef.current?.getTransportElapsedMs() ?? 0;
+        capturedTransportMs ??
+        transportEngineRef.current?.getTransportElapsedMs() ??
+        0;
 
       const target = notesRef.current.find(
         (item) =>
@@ -500,8 +641,8 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       });
       setJudgement({
         text: isPerfect
-          ? `Perfect! (${trackInfo.stroke})`
-          : `Good! (${trackInfo.stroke})`,
+          ? `Perfect! (${target.gueum})`
+          : `Good! (${target.gueum})`,
         tone: isPerfect ? 'perfect' : 'good',
       });
 
@@ -509,14 +650,14 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       // 별 가루 & 불꽃 시각 효과
       spawnParticles(
         trackX,
-        74,
+        88,
         isPerfect ? 'text-amber-300' : 'text-sky-300',
         isPerfect ? 9 : 5,
         'star',
       );
       spawnParticles(
         trackX,
-        74,
+        88,
         isPerfect ? 'bg-rose-400' : 'bg-emerald-400',
         isPerfect ? 8 : 5,
         'spark',
@@ -532,14 +673,76 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
 
       if (isMeasureCleared) {
         triggerChuimsae();
-        spawnParticles(22, 58, 'text-yellow-300', 10, 'star');
-        spawnParticles(78, 58, 'bg-amber-400', 10, 'spark');
+        spawnParticles(22, 65, 'text-yellow-300', 10, 'star');
+        spawnParticles(78, 65, 'bg-amber-400', 10, 'spark');
       }
     },
     [isPaused, isPlaying, spawnParticles, triggerChuimsae],
   );
 
-  // Tone.Transport 기준 프레임 동기화 루프 (낙하 노트 위치 · Miss 판정 · 라운드 종료)
+  /**
+   * 멀티터치 및 120ms 동시 타격 허용 오차 판정:
+   * - 왼쪽(Lane 0) 단독 = 쿵(TRACK_INDEX_KUNG = 0)
+   * - 오른쪽(Lane 2) 단독 = 따/기덕(TRACK_INDEX_TTA = 2)
+   * - 양쪽이 120ms 이내 간격으로 눌리면 가운데(Lane 1) '덩'(TRACK_INDEX_DEONG = 1)으로 합산 판정
+   */
+  const handleJangguSidePress = useCallback(
+    (side: JangguSide) => {
+      flashDrumSide(side);
+      const nowMs = performance.now();
+      const pressTransportMs =
+        transportEngineRef.current?.getTransportElapsedMs() ?? 0;
+
+      const prevPending = pendingTapRef.current;
+      if (prevPending) {
+        window.clearTimeout(prevPending.timerId);
+        pendingTapRef.current = null;
+
+        if (
+          prevPending.side !== side &&
+          nowMs - prevPending.pressedAt <= CHORD_WINDOW_MS
+        ) {
+          emitDrumRipple('left', 'deong');
+          emitDrumRipple('right', 'deong');
+          triggerTrackHit(
+            TRACK_INDEX_DEONG,
+            (prevPending.transportMs + pressTransportMs) / 2,
+          );
+          return;
+        }
+
+        // 같은 쪽을 연속 빠르게 누른 경우 직전 입력을 먼저 단독 타격으로 확정
+        emitDrumRipple(
+          prevPending.side,
+          prevPending.side === 'left' ? 'kung' : 'tta',
+        );
+        triggerTrackHit(
+          prevPending.side === 'left' ? TRACK_INDEX_KUNG : TRACK_INDEX_TTA,
+          prevPending.transportMs,
+        );
+      }
+
+      emitDrumRipple(side, side === 'left' ? 'kung' : 'tta');
+      const timerId = window.setTimeout(() => {
+        if (pendingTapRef.current?.timerId !== timerId) return;
+        pendingTapRef.current = null;
+        triggerTrackHit(
+          side === 'left' ? TRACK_INDEX_KUNG : TRACK_INDEX_TTA,
+          pressTransportMs,
+        );
+      }, CHORD_WINDOW_MS);
+
+      pendingTapRef.current = {
+        side,
+        pressedAt: nowMs,
+        transportMs: pressTransportMs,
+        timerId,
+      };
+    },
+    [emitDrumRipple, flashDrumSide, triggerTrackHit],
+  );
+
+  // Tone.Transport 기준 프레임 동기화 루프 (동적 노트 생성 · 페이드아웃 · Miss 판정 · 라운드 종료)
   useEffect(() => {
     if (!isPlaying) return undefined;
 
@@ -548,8 +751,18 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         transportEngineRef.current?.getTransportElapsedMs() ?? 0;
       setElapsedMs(currentTransportMs);
 
-      let changed = false;
+      // 1) YouTube getDuration() 미감지 시 백업 폴링 확인
+      if (useBgmForRound && !durationResolvedRef.current) {
+        const detected = youtubePlayerRef.current?.getDuration() ?? 0;
+        if (detected > 0) {
+          handleDurationDetected(detected);
+        }
+      }
 
+      // 2) 플레이 타임(음원 길이 또는 2분) 종료 직전까지 BPM에 맞춰 장단 노트 반복 생성
+      let changed = spawnMeasuresUpTo(currentTransportMs);
+
+      // 3) 지나친 노트 Miss 처리
       for (const note of notesRef.current) {
         if (
           note.status === 'pending' &&
@@ -564,7 +777,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
           });
           setOutcomes([...outcomesRef.current]);
           setCombo(0);
-          setJudgement({ text: `Miss (${note.stroke})`, tone: 'miss' });
+          setJudgement({ text: `Miss (${note.gueum})`, tone: 'miss' });
         }
       }
 
@@ -572,11 +785,25 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         setNotes([...notesRef.current]);
       }
 
-      const allFinished =
-        notesRef.current.length > 0 &&
-        notesRef.current.every((n) => n.status !== 'pending');
+      // 4) 종료/2분 제한 3초 전 음악 서서히 페이드아웃(Fade out)
+      const stageLimitMs = stageDurationMsRef.current;
+      if (
+        !fadeStartedRef.current &&
+        currentTransportMs >= Math.max(0, stageLimitMs - FADE_OUT_DURATION_MS)
+      ) {
+        fadeStartedRef.current = true;
+        setIsFadingOut(true);
+        youtubePlayerRef.current?.fadeOut(FADE_OUT_DURATION_MS);
+        transportEngineRef.current?.setBgmVolume(0);
+      }
 
-      if (allFinished) {
+      // 5) 플레이 타임에 도달하고 남은 노트가 모두 처리되었으면 자연스럽게 완주 종료
+      const noPendingNotes = notesRef.current.every(
+        (n) => n.status !== 'pending',
+      );
+      const reachedStageEnd = currentTransportMs >= stageLimitMs;
+
+      if (reachedStageEnd && noPendingNotes) {
         const finalScore = outcomesRef.current.reduce(
           (sum, item) =>
             sum +
@@ -589,11 +816,16 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
         );
         youtubePlayerRef.current?.stop();
         transportEngineRef.current?.stopSession();
+        fadeStartedRef.current = false;
         setIsPlaying(false);
         setIsPaused(false);
+        setIsFadingOut(false);
         setActiveStepIdx(-1);
-        setElapsedMs(0);
-        setJudgement({ text: '장단 완주! 얼쑤!', tone: 'perfect' });
+        setElapsedMs(stageLimitMs);
+        setJudgement({
+          text: isTimeLimited ? '2분 챌린지 완주! 얼쑤!' : '장단 완주! 얼쑤!',
+          tone: 'perfect',
+        });
         triggerChuimsae('얼쑤! 완주!');
         setIsReportOpen(true);
         const sessionLabel =
@@ -614,26 +846,53 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       }
     };
   }, [
+    handleDurationDetected,
     isPlaying,
+    isTimeLimited,
     onGameComplete,
     selectedJangdan.folkSong,
     selectedJangdan.name,
+    spawnMeasuresUpTo,
     triggerChuimsae,
     useBgmForRound,
   ]);
 
-  // 키보드 단축키 (1/A = 덩, 2/S = 쿵, 3/D = 따)
+  // 키보드 단축키: F = 궁편(쿵), J = 채편(따/기덕), F+J 동시(120ms 이내) = 덩 (+ 보조 1/A, 2/S, 3/D)
   useEffect(() => {
+    if (screen !== 'play') return undefined;
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const key = e.key.toLowerCase();
-      if (key === '1' || key === 'a') triggerTrackHit(0);
-      else if (key === '2' || key === 's') triggerTrackHit(1);
-      else if (key === '3' || key === 'd') triggerTrackHit(2);
+      if (key === 'f') {
+        handleJangguSidePress('left');
+      } else if (key === 'j') {
+        handleJangguSidePress('right');
+      } else if (key === '1' || key === 'a') {
+        flashDrumSide('left');
+        flashDrumSide('right');
+        emitDrumRipple('left', 'deong');
+        emitDrumRipple('right', 'deong');
+        triggerTrackHit(TRACK_INDEX_DEONG);
+      } else if (key === '2' || key === 's') {
+        flashDrumSide('left');
+        emitDrumRipple('left', 'kung');
+        triggerTrackHit(TRACK_INDEX_KUNG);
+      } else if (key === '3' || key === 'd') {
+        flashDrumSide('right');
+        emitDrumRipple('right', 'tta');
+        triggerTrackHit(TRACK_INDEX_TTA);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [triggerTrackHit]);
+  }, [
+    emitDrumRipple,
+    flashDrumSide,
+    handleJangguSidePress,
+    screen,
+    triggerTrackHit,
+  ]);
 
   const handleModeChange = (nextMode: RhythmGameMode) => {
     if (nextMode === gameMode) return;
@@ -662,6 +921,7 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
       <YouTubeAudioPlayer
         ref={youtubePlayerRef}
         onStatusChange={setYoutubeBgmStatus}
+        onDurationDetected={handleDurationDetected}
       />
       <section className="mx-auto max-w-5xl space-y-5">
         {/* 게임 선택 화면: 모드 전환 / 장단 선택 / 볼륨·BPM / 구음 미리보기 / [게임 시작] */}
@@ -934,9 +1194,23 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
                         })`
                       : '장구·꽹과리 비트'}
                   </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-xs font-extrabold ${
+                      isFadingOut
+                        ? 'border-amber-400 bg-amber-100 text-amber-900'
+                        : isTimeLimited
+                          ? 'border-sky-300 bg-sky-50 text-sky-900'
+                          : 'border-stone-200 bg-stone-50 text-stone-700'
+                    }`}
+                  >
+                    ⏱ {formatTimeMMSS(elapsedMs / 1000)} /{' '}
+                    {formatTimeMMSS(stageDurationSec)}
+                    {isTimeLimited ? ' (2분 제한)' : ''}
+                    {isFadingOut ? ' · 페이드아웃' : ''}
+                  </span>
                 </div>
                 <p className="mt-1 text-xs text-stone-500">
-                  구음에 맞춰 하단 덩(1/A), 쿵(2/S), 따(3/D)를 치면 한 장단 성공 시 추임새가 터집니다!
+                  판정선에 맞춰 장구의 궁편(F=쿵), 채편(J=따/기덕), 양손 동시(F+J=덩)를 치세요!
                 </p>
               </div>
             </div>
@@ -1095,146 +1369,130 @@ export function RhythmGameTab({ onGameComplete }: RhythmGameTabProps) {
             </div>
           </div>
 
-          {/* 3트랙(덩 / 쿵 / 따) 노트 낙하 영역 */}
-          <div className="relative h-96 overflow-hidden rounded-xl border border-stone-800 bg-gradient-to-b from-stone-950 via-stone-900 to-amber-950/60">
-            <div className="grid h-full grid-cols-3">
-              {STROKE_TRACKS.map((track) => (
-                <div
-                  key={track.stroke}
-                  className="border-r border-white/10 last:border-r-0"
-                />
-              ))}
-            </div>
-
-            {/* 히트 판정선 */}
-            <div className="pointer-events-none absolute inset-x-0 bottom-24 h-1 bg-emerald-400/85 shadow-[0_0_12px_rgba(52,211,153,0.95)]" />
-
-            {/* 별 가루 & 불꽃 파티클 효과 */}
-            {particles.map((pt) =>
-              pt.variant === 'star' ? (
-                <span
-                  key={pt.id}
-                  style={
-                    {
-                      left: `${pt.xPercent}%`,
-                      top: `${pt.yPercent}%`,
-                      '--tx': `${pt.tx}px`,
-                      '--ty': `${pt.ty}px`,
-                    } as React.CSSProperties
-                  }
-                  className={`pointer-events-none absolute text-base leading-none font-black animate-particle-burst drop-shadow-[0_0_6px_rgba(253,224,71,0.9)] ${pt.colorClass}`}
-                >
-                  ★
-                </span>
-              ) : (
-                <span
-                  key={pt.id}
-                  style={
-                    {
-                      left: `${pt.xPercent}%`,
-                      top: `${pt.yPercent}%`,
-                      '--tx': `${pt.tx}px`,
-                      '--ty': `${pt.ty}px`,
-                    } as React.CSSProperties
-                  }
-                  className={`pointer-events-none absolute rounded-full animate-particle-burst ${
-                    pt.variant === 'spark'
-                      ? 'h-3 w-3 shadow-[0_0_8px_rgba(255,255,255,0.85)]'
-                      : 'h-2.5 w-2.5'
-                  } ${pt.colorClass}`}
-                />
-              ),
-            )}
-
-            {/* 떨어지는 구음 노트 (덩, 쿵, 따) — Tone.Transport 시간 동기화 */}
-            {notes
-              .filter((n) => n.status === 'pending')
-              .map((note) => {
-                const progress =
-                  (elapsedMs - note.spawnTimeMs) / TRAVEL_TIME_MS;
-                if (progress < -0.1 || progress > 1.15) return null;
-
-                const topPercent = Math.min(82, Math.max(-8, progress * 75));
-                const leftPercent = note.trackIndex * 33.333 + 16.667;
-
-                return (
-                  <div
-                    key={note.id}
-                    style={{
-                      top: `${topPercent}%`,
-                      left: `${leftPercent}%`,
-                    }}
-                    className={`pointer-events-none absolute flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 font-black shadow-lg ${
-                      note.gueum.length >= 4
-                        ? 'text-[11px] tracking-tight'
-                        : note.gueum.length >= 2
-                          ? 'text-sm'
-                          : 'text-xl'
-                    } ${STROKE_TRACKS[note.trackIndex].noteClass}`}
-                  >
-                    {note.gueum}
-                  </div>
-                );
-              })}
-
-            {/* 일시정지 오버레이 */}
-            {isPaused && (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-stone-950/70 backdrop-blur-[2px]">
-                <p className="text-lg font-black text-white">일시정지됨</p>
-                <p className="text-xs text-stone-300">
-                  유튜브 배경음악과 리듬 노트가 멈춘 시점 그대로 대기 중입니다.
-                </p>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => void resumeGame()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    재개하기
-                  </button>
-                  <button
-                    type="button"
-                    onClick={exitToMenu}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-950/70 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/80"
-                  >
-                    <Square className="h-3.5 w-3.5" />
-                    종료 (메뉴로)
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* 하단 3개 구음 타격 버튼 (덩, 쿵, 따 — 트랙과 1:1 정렬) */}
-            <div className="absolute inset-x-0 bottom-0 grid h-24 grid-cols-3 items-center border-t border-amber-700/40 bg-gradient-to-b from-amber-900/50 to-stone-950/95">
-              {STROKE_TRACKS.map((track, idx) => {
-                const isPressed = pressedTrack === idx;
-                return (
+          {/* 3트랙(쿵 / 덩 / 따) 노트 낙하 영역 + 하단 풀폭 실제 장구 타격 UI */}
+          <div className="overflow-hidden rounded-xl border border-stone-800 bg-stone-950">
+            <div className="relative h-72 overflow-hidden bg-gradient-to-b from-stone-950 via-stone-900 to-amber-950/55">
+              <div className="grid h-full grid-cols-3">
+                {STROKE_TRACKS.map((track) => (
                   <div
                     key={track.stroke}
-                    className="flex flex-col items-center justify-center gap-1"
+                    className="flex flex-col items-center border-r border-white/10 pt-2 last:border-r-0"
                   >
-                    <button
-                      type="button"
-                      aria-label={`${track.stroke} (${track.role})`}
-                      onPointerDown={() => triggerTrackHit(idx)}
-                      className={`flex h-13 w-20 items-center justify-center rounded-2xl border-[3px] transition-all duration-75 ${
-                        track.ringClass
-                      } ${
-                        isPressed
-                          ? 'scale-95 bg-emerald-500 text-white shadow-[0_0_16px_rgba(16,185,129,0.9)]'
-                          : 'bg-stone-900/90 text-white shadow-inner'
-                      }`}
-                    >
-                      <span className="text-xl font-black">{track.stroke}</span>
-                    </button>
-                    <span className="text-[10px] font-semibold text-amber-200">
-                      {track.role} · {track.keyHint}
+                    <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-bold text-amber-200/90">
+                      {track.stroke} · {track.keyHint}
                     </span>
                   </div>
-                );
-              })}
+                ))}
+              </div>
+
+              {/* 히트 판정선 */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-6 h-1.5 bg-emerald-400/90 shadow-[0_0_14px_rgba(52,211,153,0.95)]" />
+
+              {/* 별 가루 & 불꽃 파티클 효과 */}
+              {particles.map((pt) =>
+                pt.variant === 'star' ? (
+                  <span
+                    key={pt.id}
+                    style={
+                      {
+                        left: `${pt.xPercent}%`,
+                        top: `${pt.yPercent}%`,
+                        '--tx': `${pt.tx}px`,
+                        '--ty': `${pt.ty}px`,
+                      } as React.CSSProperties
+                    }
+                    className={`pointer-events-none absolute text-base leading-none font-black animate-particle-burst drop-shadow-[0_0_6px_rgba(253,224,71,0.9)] ${pt.colorClass}`}
+                  >
+                    ★
+                  </span>
+                ) : (
+                  <span
+                    key={pt.id}
+                    style={
+                      {
+                        left: `${pt.xPercent}%`,
+                        top: `${pt.yPercent}%`,
+                        '--tx': `${pt.tx}px`,
+                        '--ty': `${pt.ty}px`,
+                      } as React.CSSProperties
+                    }
+                    className={`pointer-events-none absolute rounded-full animate-particle-burst ${
+                      pt.variant === 'spark'
+                        ? 'h-3 w-3 shadow-[0_0_8px_rgba(255,255,255,0.85)]'
+                        : 'h-2.5 w-2.5'
+                    } ${pt.colorClass}`}
+                  />
+                ),
+              )}
+
+              {/* 떨어지는 구음 노트 (덩, 쿵, 따/기덕) — Tone.Transport 시간 동기화 */}
+              {notes
+                .filter((n) => n.status === 'pending')
+                .map((note) => {
+                  const progress =
+                    (elapsedMs - note.spawnTimeMs) / TRAVEL_TIME_MS;
+                  if (progress < -0.1 || progress > 1.15) return null;
+
+                  const topPercent = Math.min(96, Math.max(-8, progress * 91.5));
+                  const leftPercent = note.trackIndex * 33.333 + 16.667;
+
+                  return (
+                    <div
+                      key={note.id}
+                      style={{
+                        top: `${topPercent}%`,
+                        left: `${leftPercent}%`,
+                      }}
+                      className={`pointer-events-none absolute flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 font-black shadow-lg ${
+                        note.gueum.length >= 4
+                          ? 'text-[11px] tracking-tight'
+                          : note.gueum.length >= 2
+                            ? 'text-sm'
+                            : 'text-xl'
+                      } ${STROKE_TRACKS[note.trackIndex].noteClass}`}
+                    >
+                      {note.gueum}
+                    </div>
+                  );
+                })}
+
+              {/* 일시정지 오버레이 */}
+              {isPaused && (
+                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-stone-950/75 backdrop-blur-[2px]">
+                  <p className="text-lg font-black text-white">일시정지됨</p>
+                  <p className="text-xs text-stone-300">
+                    유튜브 배경음악과 리듬 노트가 멈춘 시점 그대로 대기 중입니다.
+                  </p>
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void resumeGame()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      재개하기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exitToMenu}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/50 bg-rose-950/70 px-4 py-2 text-xs font-bold text-rose-200 hover:bg-rose-900/80"
+                    >
+                      <Square className="h-3.5 w-3.5" />
+                      종료 (메뉴로)
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* 하단 풀폭 실제 장구 타격 인터페이스 (왼쪽: 궁편=쿵 / 오른쪽: 채편=따 / 동시=덩) */}
+            <JangguDrumPad
+              onSidePress={handleJangguSidePress}
+              leftPressed={leftPressed}
+              rightPressed={rightPressed}
+              ripples={drumRipples}
+              disabled={isPaused}
+            />
           </div>
         </div>
         )}
