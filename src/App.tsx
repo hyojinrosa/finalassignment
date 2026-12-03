@@ -9,8 +9,10 @@ import { SettingsModal } from './components/settings/SettingsModal';
 import { LearningTab } from './components/tabs/LearningTab';
 import { PracticeTab } from './components/tabs/PracticeTab';
 import { RhythmGameTab } from './components/tabs/RhythmGameTab';
+import { ScoreCreatorTab } from './components/tabs/ScoreCreatorTab';
 import { SongPracticeTab } from './components/tabs/SongPracticeTab';
 import { VirtualInstrumentTab } from './components/tabs/VirtualInstrumentTab';
+import type { DansoScore } from './constants/dansoScores';
 import type { HandSizeOption } from './constants/handSize';
 import { useAudioPitch } from './hooks/useAudioPitch';
 import {
@@ -36,6 +38,8 @@ export function App() {
   const [isEditingName, setIsEditingName] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isEntering, setIsEntering] = useState(true);
+  const [pendingCustomScore, setPendingCustomScore] =
+    useState<DansoScore | null>(null);
 
   const audioPitch = useAudioPitch();
 
@@ -167,9 +171,19 @@ export function App() {
                 studentId={progress.userName}
                 handSize={progress.handSize}
                 playbackOrderMode={progress.playbackOrderMode}
+                initialCustomScore={pendingCustomScore}
+                onConsumeCustomScore={() => setPendingCustomScore(null)}
                 onPlaybackOrderModeChange={handlePlaybackOrderModeChange}
                 onHandSizeChange={handleHandSizeChange}
                 onSongComplete={handleSongComplete}
+              />
+            }
+          />
+          <Route
+            path="/score-creator"
+            element={
+              <ScoreCreatorTab
+                onLaunchScorePractice={(score) => setPendingCustomScore(score)}
               />
             }
           />

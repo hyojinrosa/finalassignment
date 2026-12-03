@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
+  BookOpen,
   Bug,
   Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FolderHeart,
   Grid,
   HandMetal,
   ListOrdered,
   Music,
   Pause,
+  PenTool,
   Play,
   RotateCcw,
   Ruler,
@@ -33,6 +37,7 @@ import {
   useCellSequencePlayback,
   type ActiveSubHighlight,
 } from '../../hooks/useCellSequencePlayback';
+import { useCustomScores } from '../../hooks/useCustomScores';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
 import { useVisualPlaybackSequence } from '../../hooks/useVisualPlaybackSequence';
 import type { DansoScoreYulmyeong } from '../../types/danso';
@@ -46,12 +51,14 @@ import {
 import type { VirtualDansoConfig } from '../../utils/virtualDansoSettings';
 import { BreathGauge } from '../common/BreathGauge';
 import { HandSizeToggle } from '../common/HandSizeToggle';
+import { CustomScoreLibrary } from './CustomScoreLibrary';
 import { JeongganboViewer } from './JeongganboViewer';
 import { StaffScoreView } from './StaffScoreView';
 
 export { computePlaybackSequence };
 
 export type ScoreFormat = 'jeongganbo' | 'staff';
+type ScoreViewerTab = 'practice' | 'library';
 
 export interface PracticePulse {
   note: DansoScoreYulmyeong;
@@ -119,6 +126,10 @@ export function ScoreViewer({
   onPreviewCell,
   onSongComplete,
 }: ScoreViewerProps) {
+  const navigate = useNavigate();
+  const [viewerTab, setViewerTab] = useState<ScoreViewerTab>('practice');
+  const { customScores, setCustomScores } = useCustomScores();
+
   const [selectedScoreId, setSelectedScoreId] = useState(
     DANSO_SAMPLE_SCORES[0].id,
   );
@@ -167,11 +178,16 @@ export function ScoreViewer({
     stopCellSequence,
   } = useCellSequencePlayback();
 
+  const allScores: DansoScore[] = useMemo(
+    () => [...DANSO_SAMPLE_SCORES, ...customScores],
+    [customScores],
+  );
+
   const selectedScore: DansoScore = useMemo(
     () =>
-      DANSO_SAMPLE_SCORES.find((item) => item.id === selectedScoreId) ??
+      allScores.find((item) => item.id === selectedScoreId) ??
       DANSO_SAMPLE_SCORES[0],
-    [selectedScoreId],
+    [allScores, selectedScoreId],
   );
 
   const handleModelComplete = useCallback(() => {
@@ -451,7 +467,7 @@ export function ScoreViewer({
     setBeatProgress(0);
     setSelectedScoreId(songId);
     const song =
-      DANSO_SAMPLE_SCORES.find((s) => s.id === songId) ??
+      allScores.find((s) => s.id === songId) ??
       DANSO_SAMPLE_SCORES[0];
     setBpm(song.bpm);
     setActiveIndex(0);
@@ -596,6 +612,67 @@ export function ScoreViewer({
         </div>
       </div>
 
+      {/* 선율 연습 메뉴 서브 탭: 기본 연습곡 / 내 보관함 (창작은 나만의 악보 창작소 전용 메뉴로 분리) */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setViewerTab('practice')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-bold transition-colors ${
+              viewerTab === 'practice'
+                ? 'bg-bamboo-600 text-white shadow-2xs'
+                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            기본 연습곡 {selectedScore.isCustom ? '(연습 중: 내 악보)' : ''}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopModelPlayback();
+              setIsBeatPlaying(false);
+              setViewerTab('library');
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-bold transition-colors ${
+              viewerTab === 'library'
+                ? 'bg-amber-500 text-white shadow-2xs'
+                : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+            }`}
+          >
+            <FolderHeart className="h-3.5 w-3.5" />
+            내 보관함 ({customScores.length})
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => navigate('/score-creator')}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-bold text-rose-800 hover:bg-rose-100"
+        >
+          <PenTool className="h-3.5 w-3.5" />
+          나만의 악보 창작소 가기
+        </button>
+      </div>
+
+      {viewerTab === 'library' ? (
+        <div className="mt-4">
+          <CustomScoreLibrary
+            scores={customScores}
+            activeScoreId={selectedScore.id}
+            onScoresChange={setCustomScores}
+            onSelectForPractice={(score) => {
+              handleSelectSong(score.id);
+              setViewerTab('practice');
+            }}
+            onEditScore={(score) => {
+              navigate('/score-creator', { state: { editScore: score } });
+            }}
+            onCreateNew={() => navigate('/score-creator')}
+          />
+        </div>
+      ) : (
+        <>
       {/* 샘플 곡 선택 + 박자 재생 & 메트로놈 컨트롤 바 */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -617,6 +694,12 @@ export function ScoreViewer({
               </button>
             );
           })}
+          {selectedScore.isCustom && (
+            <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400 bg-amber-100 px-3 py-2 text-xs font-extrabold text-amber-950">
+              <FolderHeart className="h-3.5 w-3.5" />
+              내 악보: {selectedScore.title}
+            </span>
+          )}
         </div>
 
         {/* 모범 연주 전체 듣기 + 메트로놈 & 박자 따라가기 컨트롤 */}
@@ -996,6 +1079,8 @@ export function ScoreViewer({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

@@ -379,24 +379,35 @@ export function JeongganboViewer({
         </div>
       </div>
 
-      {/* 정간보 단(Band)별 렌더링 — 각 단 안에서 오른쪽->왼쪽(flex-row-reverse) */}
-      <div className="space-y-4">
-        {bands.map((bandCols, bandIdx) => (
-          <div
-            key={`band-${bandIdx}`}
-            className="flex flex-row-reverse items-stretch gap-2 overflow-x-auto pb-1"
-          >
-            {bandCols.map((colCells, colIdx) => (
-              <div
-                key={`band-${bandIdx}-col-${colIdx}`}
-                className="flex min-w-[104px] flex-1 flex-col gap-1.5 rounded-xl border border-amber-800/20 bg-white/45 p-1.5"
-              >
-                {colCells.map(({ cell, index }) => renderCell(cell, index))}
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
+      {/* 정간보 격자 — 사용자 창작(grid-ltr)은 좌->우 행 우선, 교과서 악보(column-rtl)는 전통 우->좌 세로단 */}
+      {score.layoutMode === 'grid-ltr' ? (
+        <div
+          className="grid gap-1.5 overflow-x-auto pb-1"
+          style={{
+            gridTemplateColumns: `repeat(${columnsPerRow}, minmax(74px, 1fr))`,
+          }}
+        >
+          {score.cells.map((cell, index) => renderCell(cell, index))}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {bands.map((bandCols, bandIdx) => (
+            <div
+              key={`band-${bandIdx}`}
+              className="flex flex-row-reverse items-stretch gap-2 overflow-x-auto pb-1"
+            >
+              {bandCols.map((colCells, colIdx) => (
+                <div
+                  key={`band-${bandIdx}-col-${colIdx}`}
+                  className="flex min-w-[104px] flex-1 flex-col gap-1.5 rounded-xl border border-amber-800/20 bg-white/45 p-1.5"
+                >
+                  {colCells.map(({ cell, index }) => renderCell(cell, index))}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 

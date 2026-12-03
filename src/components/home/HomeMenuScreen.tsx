@@ -9,6 +9,7 @@ import {
   HandMetal,
   Lock,
   Music,
+  PenTool,
   Sparkles,
   Trophy,
 } from 'lucide-react';
@@ -71,6 +72,15 @@ const MENU_CARDS: MenuCardConfig[] = [
     cardClasses:
       'border-teal-200 bg-gradient-to-br from-teal-50 to-emerald-50/70 hover:border-teal-300 hover:shadow-teal-100/80',
     iconBgClasses: 'bg-teal-500 text-white',
+  },
+  {
+    path: '/score-creator',
+    title: '나만의 악보 창작소',
+    subtitle: '내가 좋아하는 노래를 정간보로 만들어보세요!',
+    icon: PenTool,
+    cardClasses:
+      'border-rose-200 bg-gradient-to-br from-rose-50 to-amber-50/80 hover:border-rose-300 hover:shadow-rose-100/80',
+    iconBgClasses: 'bg-rose-500 text-white',
   },
   {
     path: '/rhythm',

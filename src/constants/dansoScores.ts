@@ -49,8 +49,13 @@ export interface DansoScore {
   bpm: number;
   /** 세로 한 줄(열)에 들어가는 정간 칸 수 (예: 새야새야 6, 아리랑 12, 도라지·너영나영 3) */
   columnRows?: number;
-  /** 가로 한 단에 오른쪽->왼쪽으로 배치되는 열 수 (예: 4 또는 6) */
+  /** 가로 한 단에 배치되는 열 수 (예: 4, 6, 8) */
   columnsPerRow?: number;
+  /** 'column-rtl': 전통 세로열 우->좌 / 'grid-ltr': 나만의 악보 행 우선 좌->우 격자 */
+  layoutMode?: 'column-rtl' | 'grid-ltr';
+  /** 사용자 창작/가져오기 악보 여부 */
+  isCustom?: boolean;
+  updatedAt?: number;
   description: string;
   cells: JeongganCell[];
 }

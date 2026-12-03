@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  BookOpen,
   Bug,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  FolderHeart,
   Footprints,
   ListOrdered,
   Mic,
   MicOff,
   Music,
   Pause,
+  PenTool,
   Play,
   RotateCcw,
   Square,
@@ -34,6 +38,7 @@ import {
   useCellSequencePlayback,
   type ActiveSubHighlight,
 } from '../../hooks/useCellSequencePlayback';
+import { useCustomScores } from '../../hooks/useCustomScores';
 import { useJeongganAutoPlayer } from '../../hooks/useJeongganAutoPlayer';
 import { useVisualPlaybackSequence } from '../../hooks/useVisualPlaybackSequence';
 import type { UseAudioPitchReturn } from '../../hooks/useAudioPitch';
@@ -54,13 +59,19 @@ import {
 } from '../../utils/virtualDansoSettings';
 import { FullscreenButton } from '../common/FullscreenButton';
 import { VisualVirtualDanso } from '../practice/VisualVirtualDanso';
+import { CustomScoreLibrary } from '../score/CustomScoreLibrary';
 import { JeongganboViewer } from '../score/JeongganboViewer';
+
+type SongLibraryTab = 'presets' | 'library';
 
 interface SongPracticeTabProps {
   audioPitch: UseAudioPitchReturn;
   studentId?: string;
   handSize?: HandSizeOption;
   playbackOrderMode?: PlaybackOrderMode;
+  /** 창작소에서 [저장하기] -> [연주하기] 클릭 시 전달되는 악보 데이터 */
+  initialCustomScore?: DansoScore | null;
+  onConsumeCustomScore?: () => void;
   onPlaybackOrderModeChange?: (mode: PlaybackOrderMode) => void;
   onHandSizeChange?: (next: HandSizeOption) => void;
   onSongComplete?: (songTitle: string) => void;
@@ -79,10 +90,18 @@ export function SongPracticeTab({
   studentId,
   handSize,
   playbackOrderMode,
+  initialCustomScore = null,
+  onConsumeCustomScore,
   onPlaybackOrderModeChange,
   onHandSizeChange,
   onSongComplete,
 }: SongPracticeTabProps) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const routeCustomState = (location.state ?? null) as {
+    customScoreId?: string;
+    customScore?: DansoScore;
+  } | null;
   const [localOrderMode, setLocalOrderMode] = useState<PlaybackOrderMode>(
     () => playbackOrderMode ?? loadUserProgress().playbackOrderMode,
   );
@@ -120,8 +139,14 @@ export function SongPracticeTab({
     },
     [studentId, handSize, onHandSizeChange],
   );
+  const [libraryTab, setLibraryTab] = useState<SongLibraryTab>('presets');
+  const { customScores, setCustomScores } = useCustomScores();
+
   const [selectedScoreId, setSelectedScoreId] = useState(
-    DANSO_SAMPLE_SCORES[0].id,
+    () =>
+      initialCustomScore?.id ??
+      routeCustomState?.customScoreId ??
+      DANSO_SAMPLE_SCORES[0].id,
   );
   const [practiceMode, setPracticeMode] = useState<SongPracticeMode>('step');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -168,11 +193,44 @@ export function SongPracticeTab({
   const isModelPlayingRef = useRef(false);
   isModelPlayingRef.current = isModelPlaying;
 
+  const allScores: DansoScore[] = useMemo(() => {
+    const base = [...DANSO_SAMPLE_SCORES, ...customScores];
+    const handed = initialCustomScore ?? routeCustomState?.customScore;
+    if (handed && !base.some((s) => s.id === handed.id)) {
+      return [...base, handed];
+    }
+    return base;
+  }, [customScores, initialCustomScore, routeCustomState?.customScore]);
+
+  // 창작소에서 전달된 악보가 있으면 즉시 해당 곡 연습 모드로 전환
+  useEffect(() => {
+    const incoming = initialCustomScore ?? routeCustomState?.customScore;
+    const incomingId = incoming?.id ?? routeCustomState?.customScoreId;
+    if (!incomingId) return;
+
+    const target = incoming ?? allScores.find((s) => s.id === incomingId);
+    if (target) {
+      setSelectedScoreId(target.id);
+      setBpm(target.bpm);
+      setActiveIndex(0);
+      setIsCompleted(false);
+      setLibraryTab('presets');
+      setStepFeedback(`창작 악보 ‘${target.title}’ 연주를 시작해 보세요!`);
+      onConsumeCustomScore?.();
+    }
+  }, [
+    initialCustomScore,
+    routeCustomState?.customScore,
+    routeCustomState?.customScoreId,
+    allScores,
+    onConsumeCustomScore,
+  ]);
+
   const selectedScore: DansoScore = useMemo(
     () =>
-      DANSO_SAMPLE_SCORES.find((s) => s.id === selectedScoreId) ??
+      allScores.find((s) => s.id === selectedScoreId) ??
       DANSO_SAMPLE_SCORES[0],
-    [selectedScoreId],
+    [allScores, selectedScoreId],
   );
 
   const handleModelComplete = useCallback(() => {
@@ -443,7 +501,7 @@ export function SongPracticeTab({
     setBeatProgress(0);
     setSelectedScoreId(songId);
     const song =
-      DANSO_SAMPLE_SCORES.find((s) => s.id === songId) ??
+      allScores.find((s) => s.id === songId) ??
       DANSO_SAMPLE_SCORES[0];
     setBpm(song.bpm);
     setActiveIndex(0);
@@ -554,6 +612,67 @@ export function SongPracticeTab({
             </div>
           </div>
 
+          {/* 서브 메뉴 탭: 기본 연습곡 / 내 보관함 (창작은 나만의 악보 창작소 메뉴에서 분리 담당) */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLibraryTab('presets')}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-bold transition-colors ${
+                  libraryTab === 'presets'
+                    ? 'bg-bamboo-600 text-white shadow-2xs'
+                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                기본 연습곡
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopModelPlayback();
+                  setIsAutoPlaying(false);
+                  setLibraryTab('library');
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-bold transition-colors ${
+                  libraryTab === 'library'
+                    ? 'bg-amber-500 text-white shadow-2xs'
+                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                }`}
+              >
+                <FolderHeart className="h-3.5 w-3.5" />
+                내 보관함 ({customScores.length})
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => navigate('/score-creator')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-bold text-rose-800 hover:bg-rose-100"
+            >
+              <PenTool className="h-3.5 w-3.5" />
+              나만의 악보 창작소 열기
+            </button>
+          </div>
+
+          {libraryTab === 'library' ? (
+            <div className="mt-4">
+              <CustomScoreLibrary
+                scores={customScores}
+                activeScoreId={selectedScore.id}
+                onScoresChange={setCustomScores}
+                onSelectForPractice={(score) => {
+                  handleSelectSong(score.id);
+                  setLibraryTab('presets');
+                }}
+                onEditScore={(score) => {
+                  navigate('/score-creator', { state: { editScore: score } });
+                }}
+                onCreateNew={() => navigate('/score-creator')}
+              />
+            </div>
+          ) : (
+            <>
           {/* 연습곡 선택 + 모범 연주 전체 듣기 & BPM 바 */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -574,6 +693,12 @@ export function SongPracticeTab({
                   </button>
                 );
               })}
+              {selectedScore.isCustom && (
+                <span className="inline-flex items-center gap-1 rounded-xl border border-amber-400 bg-amber-100 px-3 py-2 text-xs font-extrabold text-amber-950">
+                  <FolderHeart className="h-3.5 w-3.5" />
+                  내 악보: {selectedScore.title}
+                </span>
+              )}
             </div>
 
             {/* 모범 연주 전체 듣기 (▶ / ■) + BPM 슬라이더 */}
@@ -802,6 +927,8 @@ export function SongPracticeTab({
               }}
             />
           </div>
+            </>
+          )}
         </div>
       </div>
 

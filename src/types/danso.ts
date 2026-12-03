@@ -4,6 +4,7 @@ export type AppTabId =
   | 'practice'
   | 'virtual'
   | 'song-practice'
+  | 'score-creator'
   | 'rhythm';
 
 export type DansoYulmyeong = '중' | '임' | '무' | '황' | '태';

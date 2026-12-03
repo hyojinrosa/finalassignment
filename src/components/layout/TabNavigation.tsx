@@ -5,6 +5,7 @@ import {
   HandMetal,
   Home,
   Music,
+  PenTool,
   Radio,
 } from 'lucide-react';
 import type { AppTabId } from '../../types/danso';
@@ -54,6 +55,13 @@ export const APP_TABS: TabItem[] = [
     icon: Music,
   },
   {
+    id: 'score-creator',
+    path: '/score-creator',
+    label: '악보 창작소',
+    description: '나만의 정간보 만들기',
+    icon: PenTool,
+  },
+  {
     id: 'rhythm',
     path: '/rhythm',
     label: '장단 리듬 게임',
@@ -69,7 +77,7 @@ export function TabNavigation() {
       className="border-b border-amber-200/70 bg-white/80 backdrop-blur-sm"
     >
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-2 gap-2 py-2 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-2 py-2 sm:grid-cols-4 lg:grid-cols-7">
           {APP_TABS.map((tab) => {
             const Icon = tab.icon;
 
