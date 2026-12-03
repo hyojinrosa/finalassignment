@@ -9,7 +9,6 @@ import {
   ChevronRight,
   FolderHeart,
   Footprints,
-  ListOrdered,
   Mic,
   MicOff,
   Music,
@@ -44,7 +43,6 @@ import { MetronomeAudio } from '../../utils/metronome';
 import { ModelPerformancePlayer } from '../../utils/modelPerformancePlayer';
 import type { PlaybackOrderMode } from '../../utils/playbackSequence';
 import { ToneDansoEngine } from '../../utils/toneDansoEngine';
-import { loadUserProgress } from '../../utils/userProgressStorage';
 import { FullscreenButton } from '../common/FullscreenButton';
 import { VisualVirtualDanso } from '../practice/VisualVirtualDanso';
 import { CustomScoreLibrary } from '../score/CustomScoreLibrary';
@@ -80,7 +78,6 @@ export function SongPracticeTab({
   playbackOrderMode,
   initialCustomScore = null,
   onConsumeCustomScore,
-  onPlaybackOrderModeChange,
   onHandSizeChange,
   onSongComplete,
 }: SongPracticeTabProps) {
@@ -90,19 +87,9 @@ export function SongPracticeTab({
     customScoreId?: string;
     customScore?: DansoScore;
   } | null;
-  const [localOrderMode, setLocalOrderMode] = useState<PlaybackOrderMode>(
-    () => playbackOrderMode ?? loadUserProgress().playbackOrderMode,
-  );
   const [debugSequenceOn, setDebugSequenceOn] = useState(true);
-  const effectiveOrderMode = playbackOrderMode ?? localOrderMode;
-
-  const handleToggleOrderMode = useCallback(
-    (nextMode: PlaybackOrderMode) => {
-      setLocalOrderMode(nextMode);
-      onPlaybackOrderModeChange?.(nextMode);
-    },
-    [onPlaybackOrderModeChange],
-  );
+  const effectiveOrderMode: PlaybackOrderMode =
+    playbackOrderMode ?? 'visualRowMajor';
 
   const { config: effectiveConfig, updateConfig: handleDansoConfigChange } =
     useVirtualDansoConfig({
@@ -496,8 +483,8 @@ export function SongPracticeTab({
               </div>
             </div>
 
-            {/* 자동 스크롤 vs 진도 대기 모드 + 전체 화면 */}
-            <div className="flex flex-wrap items-center gap-2">
+            {/* 자동 스크롤 vs 진도 대기 모드 + 순서 번호 + 전체 화면 */}
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
               <div className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-1 text-xs">
                 <button
                   type="button"
@@ -527,23 +514,6 @@ export function SongPracticeTab({
                   자동 스크롤 (메트로놈)
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  handleToggleOrderMode(
-                    effectiveOrderMode === 'visualRowMajor'
-                      ? 'dataDriven'
-                      : 'visualRowMajor',
-                  )
-                }
-                title="재생 순서 기준 전환 (우측→좌측 전통 정간보 ↔ 악보 원순서)"
-                className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100"
-              >
-                <ListOrdered className="h-3.5 w-3.5" />
-                {effectiveOrderMode === 'visualRowMajor'
-                  ? '우측→좌측 정간보'
-                  : '악보 원순서'}
-              </button>
               <button
                 type="button"
                 onClick={() => setDebugSequenceOn((prev) => !prev)}
